@@ -1138,8 +1138,16 @@ let S = carregar();
 let aba = 'visao';
 let mesSel = mesAtual();
 
+// Versão da nuvem em que os dados deste aparelho se baseiam. Grava sempre junto com os dados: em duas
+// abas, cada uma tem a sua base, e a atrasada não pode se passar por atualizada.
+// base = "atualizado" da nuvem; enviado = o do último envio tentado (a resposta pode ter se perdido).
+const BASE_KEY = 'financas.syncBase';
+let syncBase = (() => { try { return JSON.parse(localStorage.getItem(BASE_KEY)) || {}; } catch (e) { return {}; } })();
 function gravarLocal() {
-  try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {}
+  try {
+    localStorage.setItem(KEY, JSON.stringify(S));
+    localStorage.setItem(BASE_KEY, JSON.stringify(syncBase));   // só depois dos dados: se faltar espaço, a base fica velha (seguro)
+  } catch (e) {}
 }
 function salvar() {
   try { entenderVaiEVolta(); } catch (e) { console.error(e); }
@@ -1160,18 +1168,22 @@ function statusSync(s) {
   if (el) el.textContent = s;
 }
 async function ghArquivo(metodo, corpo) {
-  const r = await fetch(`https://api.github.com/repos/${sync.repo}/contents/dados.json`, {
-    method: metodo, cache: 'no-store',
-    headers: { Authorization: 'Bearer ' + sync.token, Accept: 'application/vnd.github+json' },
-    body: corpo && JSON.stringify(corpo),
-  });
-  if (r.status === 404 && metodo === 'GET') return null;
-  if (!r.ok) {
-    const e = new Error(r.status === 401 ? 'token inválido ou expirado' : r.status === 403 || r.status === 404 ? 'sem acesso ao repositório ' + sync.repo : 'erro ' + r.status);
-    e.status = r.status;
-    throw e;
-  }
-  return r.json();
+  // com prazo: no iPhone um pedido pode ficar preso quando o app dorme, e travaria a fila
+  const corte = new AbortController(), prazo = setTimeout(() => corte.abort(), 30000);
+  try {
+    const r = await fetch(`https://api.github.com/repos/${sync.repo}/contents/dados.json`, {
+      method: metodo, cache: 'no-store', signal: corte.signal,
+      headers: { Authorization: 'Bearer ' + sync.token, Accept: 'application/vnd.github+json' },
+      body: corpo && JSON.stringify(corpo),
+    });
+    if (r.status === 404 && metodo === 'GET') return null;
+    if (!r.ok) {
+      const e = new Error(r.status === 401 ? 'token inválido ou expirado' : r.status === 403 || r.status === 404 ? 'sem acesso ao repositório ' + sync.repo : 'erro ' + r.status);
+      e.status = r.status;
+      throw e;
+    }
+    return await r.json();
+  } finally { clearTimeout(prazo); }
 }
 const b64enc = s => { let bin = ''; new TextEncoder().encode(s).forEach(c => bin += String.fromCharCode(c)); return btoa(bin); };
 const b64dec = s => new TextDecoder().decode(Uint8Array.from(atob(s.replace(/\s/g, '')), c => c.charCodeAt(0)));
@@ -1184,65 +1196,128 @@ async function lerNuvem() {
 }
 // Momento da última alteração em milissegundos (aceita número ou data em texto, para nunca comparar texto com número).
 const quando = v => typeof v === 'number' ? v : (Date.parse(v) || +v || 0);
-// Fica com a versão mais recente: a da nuvem ou a deste aparelho.
-async function puxar() {
-  if (!sync) return;
+// Regra: este aparelho só grava na nuvem se ela não mudou desde a versão em que ele se baseou.
+// Se mudou, fica a da nuvem, e o que só existia aqui vira uma cópia para baixar em Dados. Comparar só
+// horários não basta: um aparelho atrasado que salva qualquer coisa ganha horário novo.
+// Não junta lançamentos dos dois lados: duplicaria as compras que cada um buscou no banco.
+const COPIAS_KEY = 'financas.copias';
+let filaSync = Promise.resolve(), trocasDeBase = 0;
+function naFila(fn) { const p = filaSync.then(fn); filaSync = p.catch(() => {}); return p; }
+function lerCopias() { try { return JSON.parse(localStorage.getItem(COPIAS_KEY)) || []; } catch (e) { return []; } }
+function guardarCopia() {
+  const copias = [{ ts: Date.now(), dados: JSON.stringify(S) }, ...lerCopias()];
+  // até 2 cópias; sem espaço para as duas, fica só a de agora
+  for (const n of [2, 1]) try { localStorage.setItem(COPIAS_KEY, JSON.stringify(copias.slice(0, n))); return true; } catch (e) {}
+  return false;
+}
+function adotarNuvem(remoto) {
+  S = normalizar(remoto);
+  syncBase = { base: quando(remoto.atualizado) };
+  trocasDeBase++;
+  gravarLocal(); render();
+}
+// Devolve true quando este aparelho terminou em dia com a nuvem.
+async function sincronizarAgora() {
+  const alvo = sync;
+  if (!alvo) return false;
+  clearTimeout(timerEnvio); timerEnvio = null;
   statusSync('☁ sincronizando…');
   try {
-    const remoto = await lerNuvem();
-    if (remoto && quando(remoto.atualizado) > quando(S.atualizado)) {
-      S = normalizar(remoto);
-      gravarLocal(); render();
-    } else if (!remoto || quando(S.atualizado) > quando(remoto.atualizado)) {
-      return enviar();
+    for (let i = 0; i < 4; i++) {
+      const remoto = await lerNuvem();
+      if (sync !== alvo) return false;
+      if (!remoto) throw new Error('não achei os dados na nuvem; nada foi enviado');
+      const r = quando(remoto.atualizado), l = quando(S.atualizado);
+      if (syncBase.enviado != null && syncBase.enviado === r) syncBase = { base: r };   // o envio chegou, só a resposta se perdeu
+      const b = syncBase.base;
+      if (l === r) {
+        // só grava se a base mudou: senão uma aba parada apagaria do aparelho a edição de outra aba
+        if (b !== r) { syncBase = { base: r }; gravarLocal(); }
+        statusSync('☁ sincronizado');
+        return true;
+      }
+      // sem base (primeira vez nesta versão do app) não dá para saber se há algo só daqui: guarda cópia
+      const mudouAqui = b == null ? !!(S.lanc.length || S.fixos.length) : l !== b;
+      // nuvem mais velha que a base = alguém gravou dados antigos por cima, e este aparelho tem os novos
+      const podeEnviar = b != null && (r < b || (r === b && mudouAqui));
+      if (!podeEnviar) {
+        if (mudouAqui && !guardarCopia()) {
+          statusSync('☁ conflito: nada enviado');
+          aviso('A nuvem mudou e não há espaço para guardar uma cópia deste aparelho. Nada foi trocado nem enviado: exporte um backup em Dados.');
+          return false;
+        }
+        adotarNuvem(remoto);
+        if (mudouAqui && (b != null || l > r)) aviso('Outro aparelho tinha salvado antes. Usei os dados da nuvem e guardei a versão deste aparelho em Dados → Cópias guardadas. Confira sua última alteração.');
+        statusSync('☁ sincronizado');
+        return true;
+      }
+      const texto = JSON.stringify(S), carimbo = l;
+      syncBase = { base: b, enviado: carimbo };
+      gravarLocal();
+      statusSync('☁ salvando…');
+      try {
+        const resp = await ghArquivo('PUT', { message: 'Atualiza dados', content: b64enc(texto), sha: syncSha });
+        if (sync !== alvo) return false;
+        syncSha = resp.content.sha;
+      } catch (e) {
+        if (e.status !== 409 && e.status !== 422) throw e;
+        continue;   // alguém gravou no meio: lê de novo e decide de novo, nunca grava por cima
+      }
+      syncBase = { base: carimbo };
+      gravarLocal();
+      const emDia = quando(S.atualizado) === carimbo;   // se mudou durante o envio, o próximo já está agendado
+      statusSync(emDia ? '☁ sincronizado' : '☁ alterações pendentes');
+      return emDia;
     }
-    statusSync('☁ sincronizado');
-  } catch (e) { statusSync('☁ ' + e.message); }
+    statusSync('☁ a nuvem está ocupada; tento de novo depois');
+  } catch (e) { statusSync('☁ ' + (e.name === 'AbortError' ? 'sem resposta da nuvem' : e.message)); }
+  return false;
 }
-async function enviar(tentarDeNovo = true) {
-  if (!sync) return;
-  clearTimeout(timerEnvio); timerEnvio = null;
-  statusSync('☁ salvando…');
-  try {
-    const r = await ghArquivo('PUT', { message: 'Atualiza dados', content: b64enc(JSON.stringify(S)), ...(syncSha ? { sha: syncSha } : {}) });
-    syncSha = r.content.sha;
-    statusSync('☁ sincronizado');
-  } catch (e) {
-    // outro aparelho salvou no meio do caminho: pega a versão atual do arquivo e grava por cima
-    if ((e.status === 409 || e.status === 422) && tentarDeNovo) {
-      try { await lerNuvem(); return enviar(false); } catch (e2) { e = e2; }
-    }
-    statusSync('☁ ' + e.message);
-  }
-}
+const puxar = () => naFila(sincronizarAgora);
 function agendarEnvio() {
   if (!sync) return;
   clearTimeout(timerEnvio);
   statusSync('☁ alterações pendentes');
-  timerEnvio = setTimeout(enviar, 1500);
+  timerEnvio = setTimeout(puxar, 1500);
+}
+// Ao abrir ou voltar: as arrumações automáticas e a busca nos bancos só rodam em cima de dados em dia.
+async function sincronizarEArrumar() {
+  const emDia = await puxar();
+  if (sync && !emDia) return;
+  try { aoAbrir(); } catch (e) { console.error(e); }
+  if (bancosVelhos()) buscarBancos();
 }
 async function conectarSync(token, repo) {
-  sync = { token, repo };
-  statusSync('☁ conectando…');
-  try {
-    const remoto = await lerNuvem();
-    const temLocal = S.lanc.length || S.fixos.length;
-    if (remoto && temLocal && !confirm(`Já existem dados na nuvem (${(remoto.lanc || []).length} lançamentos).\n\nOK = usar os dados da nuvem neste aparelho\nCancelar = substituir a nuvem pelos dados deste aparelho`)) {
-      S.atualizado = Date.now();
-      await enviar();
-    } else if (remoto) {
-      S = normalizar(remoto);
-      gravarLocal();
-      statusSync('☁ sincronizado');
-    } else {
-      await enviar();
+  await naFila(async () => {
+    const baseAntes = syncBase;
+    sync = { token, repo };
+    statusSync('☁ conectando…');
+    try {
+      const remoto = await lerNuvem();
+      const temLocal = S.lanc.length || S.fixos.length;
+      if (!remoto) {   // só aqui o arquivo da nuvem é criado
+        S.atualizado = quando(S.atualizado) || Date.now();
+        const carimbo = S.atualizado;
+        await ghArquivo('PUT', { message: 'Atualiza dados', content: b64enc(JSON.stringify(S)) });
+        syncBase = { base: carimbo };
+        gravarLocal();
+      } else if (temLocal && !confirm(`Já existem dados na nuvem (${(remoto.lanc || []).length} lançamentos).\n\nOK = usar os dados da nuvem neste aparelho\nCancelar = substituir a nuvem pelos dados deste aparelho`)) {
+        syncBase = { base: quando(remoto.atualizado) };
+        S.atualizado = Date.now();
+        gravarLocal();
+        await sincronizarAgora();
+      } else {
+        if (temLocal && !guardarCopia()) throw new Error('sem espaço para guardar a cópia deste aparelho; exporte um backup antes');
+        adotarNuvem(remoto);
+        statusSync('☁ sincronizado');
+      }
+      try { localStorage.setItem(SYNC_KEY, JSON.stringify(sync)); } catch (e) {}
+    } catch (e) {
+      sync = null; syncBase = baseAntes;
+      statusSync('');
+      aviso('Não consegui conectar: ' + e.message);
     }
-    try { localStorage.setItem(SYNC_KEY, JSON.stringify(sync)); } catch (e) {}
-  } catch (e) {
-    sync = null;
-    statusSync('');
-    aviso('Não consegui conectar: ' + e.message);
-  }
+  });
   render();
 }
 
@@ -1996,10 +2071,14 @@ function toast(msg, { erro, acao, fn, ms } = {}) {
 const aviso = msg => toast(msg, { erro: true });
 // Faz a mudança, salva e oferece "Desfazer" por alguns segundos (volta o estado inteiro de antes)
 function comDesfazer(msg, mudar) {
-  const antes = JSON.stringify(S);
+  const antes = JSON.stringify(S), troca = trocasDeBase;
   mudar();
   salvar();
-  toast(msg, { acao: 'Desfazer', ms: 7000, fn: () => { S = normalizar(JSON.parse(antes)); salvar(); toast('Desfeito.'); } });
+  toast(msg, { acao: 'Desfazer', ms: 7000, fn: () => {
+    // chegou versão da nuvem no meio: desfazer apagaria o que veio dela
+    if (troca !== trocasDeBase) return aviso('Não dá mais para desfazer: chegaram dados de outro aparelho.');
+    S = normalizar(JSON.parse(antes)); salvar(); toast('Desfeito.');
+  } });
 }
 // Ocultar valores (para abrir o app perto de outras pessoas). Escolha guardada no aparelho.
 let oculto = (() => { try { return localStorage.getItem('financas.oculto') === '1'; } catch (e) { return false; } })();
@@ -2570,7 +2649,13 @@ function telaDados() {
     </form>
     <p class="hint">O token fica salvo só neste navegador e dá acesso apenas a esse repositório.</p>
   </div>`;
-  return cardAparencia() + cardSync + cardBancos() + `
+  const copias = lerCopias();
+  const cardCopias = !copias.length ? '' : `
+  <div class="card"><h2>Cópias guardadas</h2>
+    <p class="hint" style="margin:0 0 12px">Versões deste aparelho que deram lugar à da nuvem (ficam as 2 últimas). Baixe para conferir. Importar uma delas troca os dados atuais inteiros.</p>
+    <div class="row">${copias.map((c, i) => `<button class="btn" data-copia="${i}">Baixar a de ${esc(new Date(c.ts).toLocaleString('pt-BR'))}</button>`).join('')}</div>
+  </div>`;
+  return cardAparencia() + cardSync + cardCopias + cardBancos() + `
   <div class="card"><h2>Backup</h2>
     <p class="hint" style="margin:0 0 12px">Os dados ficam só neste navegador. Exporte de vez em quando para não perder nada (ou para levar para outro computador).</p>
     <div class="row"><button class="btn" id="exportar">Exportar JSON</button>
@@ -5137,8 +5222,16 @@ document.addEventListener('click', e => {
   if (psal && confirm(`Usar ${fmt.format(+psal.dataset.pluggySaldo)} (saldo que o banco informou) como o saldo de hoje?`)) { informarSaldo(+psal.dataset.pluggySaldo); return; }
   if (e.target.id === 'sync-sair' && confirm('Desconectar este aparelho? Os dados continuam salvos aqui e na nuvem.')) {
     sync = null; statusSync('');
+    clearTimeout(timerEnvio); timerEnvio = null;
+    syncBase = {}; gravarLocal();
     try { localStorage.removeItem(SYNC_KEY); } catch (err) {}
     render();
+  }
+  const copia = e.target.dataset && e.target.dataset.copia != null ? lerCopias()[+e.target.dataset.copia] : null;
+  if (copia) {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([copia.dados], { type: 'application/json' }));
+    a.download = 'financas-copia-' + new Date(copia.ts).toISOString().slice(0, 16).replace(':', 'h') + '.json'; a.click();
   }
   if (e.target.id === 'exportar') {
     const a = document.createElement('a');
@@ -5245,8 +5338,11 @@ window.addEventListener('resize', () => {
   larguraAnt = innerWidth; clearTimeout(rz); rz = setTimeout(desenharGraficos, 150);
 });
 // ao voltar para o app (ex.: depois de usar no celular), busca o que mudou
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && !timerEnvio) Promise.resolve(puxar()).finally(() => { try { aoAbrir(); } catch (e) { console.error(e); } if (bancosVelhos()) buscarBancos(); }); });
-window.addEventListener('beforeunload', e => { if (timerEnvio) { enviar(); e.preventDefault(); } });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') sincronizarEArrumar(); });
+// janela que ficou aberta e voltou a ser usada, ou internet de volta: atualiza antes da próxima edição
+window.addEventListener('focus', () => { if (sync) puxar(); });
+window.addEventListener('online', () => { if (sync) puxar(); });
+window.addEventListener('beforeunload', e => { if (timerEnvio) { puxar(); e.preventDefault(); } });
 
 function exemplo() {
   const s = novoEstado(), m0 = mesAtual();
@@ -5275,7 +5371,7 @@ function exemplo() {
 
 render();
 // depois de sincronizar, busca nos bancos (se a última busca tem mais de 4 h)
-Promise.resolve(puxar()).finally(() => { try { aoAbrir(); } catch (e) { console.error(e); } if (bancosVelhos()) buscarBancos(); });
+sincronizarEArrumar();
 </script>
 </body>
 </html>
