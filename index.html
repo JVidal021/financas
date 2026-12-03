@@ -2909,10 +2909,56 @@ function lerFatura(linhas) {
   return { banco, fechamento, vencimento: iso(venc.a || ano, venc.m, venc.d), itens, soma, totalFatura, ignorados, futuros, revisao: itens.some(i => i.importado) };
 }
 
+// Marcação de uma loja NESTE cartão: a mesma loja pode ser sua num cartão e da sua mãe em outro (ex.: Uber,
+// farmácia), então a marcação de um cartão não vale para o outro. Olha as últimas 10 vezes que a loja
+// apareceu nas faturas importadas deste cartão (virou lançamento = sua parte; não virou = não é sua) e fica
+// com a marcação mais comum; empate = a mais recente. Uma corrida da mãe no meio de dez suas não vira a regra.
+// Sem histórico no cartão: a última marcação salva para ele; nunca vista neste cartão: fica sem marcação.
+const escolhaDeShare = share => !share || share === 1 ? { escolha: 'meu' } : share === 0.5 ? { escolha: 'metade' } : { escolha: 'div', ...(lerFracao(fracaoTxt(share)) || {}) };
+const semEspaco = d => String(d).replace(/\s+/g, '');
+function escolhaNoCartao(desc, banco, porKey) {
+  const alvo = semEspaco(desc), vistos = [];
+  for (const f of S.faturas) if (f.banco === banco) for (const x of f.itens)
+    if (x.sec !== 'credito' && x.sec !== 'encargo' && semEspaco(x.desc) === alvo) { const l = porKey.get(x.key); vistos.push({ data: x.data, ...(l ? escolhaDeShare(l.share) : { escolha: 'nao' }) }); }
+  if (vistos.length) {
+    vistos.sort((a, b) => a.data < b.data ? 1 : a.data > b.data ? -1 : 0);
+    const conta = new Map();
+    for (const v of vistos.slice(0, 10)) { const k = v.escolha + (v.k ? v.k + '/' + v.n : ''); conta.set(k, (conta.get(k) || 0) + 1); }
+    const max = Math.max(...conta.values()), n = Math.min(vistos.length, 10);
+    // loja dividida de verdade neste cartão (ex.: corridas suas e da mãe, sem uma maioria clara): deixa para você marcar
+    if (max / n < 0.7) return null;
+    return vistos.find(v => conta.get(v.escolha + (v.k ? v.k + '/' + v.n : '')) === max);   // o mais recente entre os mais comuns
+  }
+  const r = S.regras[desc];
+  return r && r.cartoes && r.cartoes[banco] || null;
+}
+// Fixo do cartão (assinatura) reconhecido numa compra: valor parecido E (nome parecido OU a mesma cobrança,
+// mesmo nome e valor, já veio numa fatura anterior deste cartão, como o Discord da Kim cobrado pela Apple).
+// Só o valor não basta: KFC de R$ 34,70 virava "Barbeiro" e Americanas de R$ 37,46 virava "Google One".
+const PALAVRAS_GENERICAS = new Set(['KIM', 'JIMMY', 'ASSINATURA', 'ASSINATURAS', 'MENSAL', 'MENSALIDADE', 'PLANO', 'CONTA']);
+function nomeDoFixoBate(f, desc) {
+  const d = semAcentoMai(desc).replace(/[^A-Z0-9]/g, '');
+  return semAcentoMai(f.desc).split(/[^A-Z0-9]+/).some(p => p.length >= 3 && !PALAVRAS_GENERICAS.has(p) && d.includes(p));
+}
+function cobrancaRecorrente(f, it, banco, fechamento) {
+  const tol = Math.max(1, f.valor * 0.05), alvo = semEspaco(it.desc);
+  return S.faturas.some(fa => fa.banco === banco && fa.fechamento < fechamento && fa.itens.some(x =>
+    x.key !== it.key && semEspaco(x.desc) === alvo && !x.parc && x.sec !== 'credito' && Math.abs(x.valor - it.valor) <= tol));
+}
+
 // Pré-marca cada item: o que já foi lançado volta como estava (para revisar);
-// o resto segue o que você marcou da última vez para o mesmo estabelecimento.
+// o resto segue o que você marcou da última vez para o mesmo estabelecimento neste cartão.
 function marcarItens(itens, banco, fechamento) {
   const usados = new Set(), fixosUsados = new Set();
+  const porKey = new Map(S.lanc.filter(l => l.key).map(l => [l.key, l]));
+  // compra estornada na mesma lista (ex.: Uber cobrado e devolvido): não é assinatura nem conta
+  const estornados = new Set();
+  for (const c of itens.filter(it => it.sec === 'credito')) {
+    const o = itens.find(x => x.sec !== 'credito' && !estornados.has(x) && Math.abs(x.valor + c.valor) < 0.01);
+    if (o) estornados.add(o);
+  }
+  const pareceFixo = (f, it) => !it.parc && !estornados.has(it) && Math.abs(f.valor - it.valor) <= Math.max(1, f.valor * 0.05)
+    && (nomeDoFixoBate(f, it.desc) || cobrancaRecorrente(f, it, banco, fechamento));
   // compra lançada à mão (ou de uma fatura aberta) que corresponde a cada item: entre as candidatas,
   // fica o par mais parecido (nome, valor e data), para uma compra de R$ 14 não casar com um Uber de R$ 14,94
   const parManual = new Map();
@@ -2927,12 +2973,14 @@ function marcarItens(itens, banco, fechamento) {
   // item fixo no cartão cobrado em duas linhas no mesmo dia que somam o valor dele (ex.: academia em duas cobranças)
   const fixoEmDois = new Map();
   if (banco && fechamento) {
-    const livres = itens.filter(it => it.sec === 'despesa' && !S.lanc.some(l => l.key === it.key));
+    const livres = itens.filter(it => it.sec === 'despesa' && !porKey.has(it.key) && !estornados.has(it));
     for (const f of S.fixos.filter(f => f.cartao === banco && f.tipo === 'despesa' && fixoAtivo(f, fechamento.slice(0, 7)))) {
       const perto = v => Math.abs(f.valor - v) <= Math.max(1, f.valor * 0.05);
-      if (livres.some(it => perto(it.valor))) continue;
+      if (livres.some(it => pareceFixo(f, it))) continue;
+      // as duas linhas somam o valor e ao menos uma tem o nome do fixo (ex.: "SUA ACADEMIA" + "WHITE FIT")
       for (let a = 0; a < livres.length && !fixoEmDois.size; a++) for (let b = a + 1; b < livres.length; b++)
-        if (livres[a].data === livres[b].data && perto(livres[a].valor + livres[b].valor)) { fixoEmDois.set(livres[a], f).set(livres[b], f); break; }
+        if (livres[a].data === livres[b].data && perto(livres[a].valor + livres[b].valor)
+          && (nomeDoFixoBate(f, livres[a].desc) || nomeDoFixoBate(f, livres[b].desc))) { fixoEmDois.set(livres[a], f).set(livres[b], f); break; }
     }
   }
   itens.forEach((it, i) => {
@@ -2945,19 +2993,21 @@ function marcarItens(itens, banco, fechamento) {
     const prev = !ja && banco && it.parc ? S.lanc.find(l => !usados.has(l.id) && parcelaPrevistaIgual(l, it, banco)) : null;
     if (prev) { usados.add(prev.id); it.prevista = prev.id; ja = prev; }
     const regra = S.regras[it.desc];
+    // dono pela marcação deste cartão; sem cartão (fatura importada sem banco reconhecido) vale a regra da loja
+    const rc = ja ? null : banco ? escolhaNoCartao(it.desc, banco, porKey) : regra;
     it.importado = !!(ja && !ja.prevista && !ja.provisorio);
     it.escolha = ja ? (ja.share === 1 ? 'meu' : ja.share === 0.5 ? 'metade' : 'div')
-      : regra ? regra.escolha : null;
+      : rc ? rc.escolha : null;
     // já tinha sido importada e este item não virou lançamento: foi marcado "não é meu". Vale mesmo com regra da
     // loja, porque a regra é pelo nome e lojas com várias compras na fatura (ex.: duas do ISAAC) podem ter donos diferentes
     if (!ja && S.faturas.some(f => f.itens.some(x => x.key === it.key))) it.escolha = 'nao';
-    if (it.escolha === 'div') { const fr = ja ? lerFracao(fracaoTxt(ja.share)) : { k: regra.k, n: regra.n }; if (fr) Object.assign(it, fr); else it.meu = r2(Math.abs(ja.valor)); }
+    if (it.escolha === 'div') { const fr = ja ? lerFracao(fracaoTxt(ja.share)) : rc.k ? { k: rc.k, n: rc.n } : null; if (fr) Object.assign(it, fr); else if (ja) it.meu = r2(Math.abs(ja.valor)); else it.escolha = null; }
     it.cat = ja ? ja.cat : regra && regra.cat ? regra.cat : palpiteCat(it.desc);
     if (ja && ja.obs && !it.obs) it.obs = ja.obs;
     // cobrança que já está em Fixos neste cartão (assinatura): não conta de novo
     if (!ja && banco && fechamento && it.sec === 'despesa') {
       const fx = S.fixos.find(f => !fixosUsados.has(f.id) && f.cartao === banco && f.tipo === 'despesa' && fixoAtivo(f, fechamento.slice(0, 7))
-        && Math.abs(f.valor - it.valor) <= Math.max(1, f.valor * 0.05));
+        && pareceFixo(f, it));
       if (fx) { fixosUsados.add(fx.id); it.fixo = fx.desc; it.escolha = 'nao'; it.cat = fx.cat; }
       else if (fixoEmDois.has(it)) { const f2 = fixoEmDois.get(it); it.fixo = f2.desc; it.escolha = 'nao'; it.cat = f2.cat; }
     }
@@ -3905,7 +3955,11 @@ function confirmarImportacao(silencioso) {
   let novos = 0, futuras = 0;
   for (const it of imp.itens) {
     // valor em reais vale só para esta compra: não vira regra da loja
-    if (it.escolha && !(it.escolha === 'div' && it.meu != null)) S.regras[it.desc] = { escolha: it.escolha, cat: it.cat, ...(it.escolha === 'div' ? { k: it.k, n: it.n } : {}) };
+    // a marcação fica guardada por cartão (cartoes[banco]); escolha/k/n de fora são a última em qualquer cartão
+    if (it.escolha && !(it.escolha === 'div' && it.meu != null)) {
+      const marca = { escolha: it.escolha, ...(it.escolha === 'div' ? { k: it.k, n: it.n } : {}) }, antes = S.regras[it.desc];
+      S.regras[it.desc] = { ...marca, cat: it.cat, ...(imp.banco ? { cartoes: { ...(antes && antes.cartoes || {}), [imp.banco]: marca } } : antes && antes.cartoes ? { cartoes: antes.cartoes } : {}) };
+    }
     if (!it.escolha) continue;   // sem marcação: não mexe no que já existe
     const manual = it.manual && S.lanc.find(l => l.id === it.manual);
     if (manual) {
