@@ -1107,6 +1107,27 @@ function entenderVaiEVolta() {
   return mudou;
 }
 
+// Fatura em aberto que já fechou no banco, mas ainda não chegou como fechada: o banco devolve as compras dela junto
+// com as da fatura nova, e elas iam parar nas duas (a última ganhava e a fatura de agora ficava sem nada).
+// Cada compra fica na fatura aberta mais antiga em que apareceu. Devolve quantas tirou das faturas seguintes.
+function separarAbertasRepetidas(s) {
+  let n = 0;
+  for (const banco of new Set(s.faturas.filter(f => f.aberta).map(f => f.banco))) {
+    const abertas = s.faturas.filter(f => f.aberta && f.banco === banco).sort((a, b) => a.fechamento.localeCompare(b.fechamento));
+    const dona = new Map();
+    for (const f of abertas) {
+      const antes = f.itens.length;
+      f.itens = f.itens.filter(i => !dona.has(i.key));
+      n += antes - f.itens.length;
+      for (const i of f.itens) dona.set(i.key, f.id);
+    }
+    for (const l of s.lanc) if (l.aberta && l.cartao === banco && l.key && !l.prevista && dona.has(l.key) && dona.get(l.key) !== l.aberta) { l.aberta = dona.get(l.key); n++; }
+  }
+  if (n) { _vencImportado = null; _venc.clear(); }
+  return n;
+}
+const comprasDeAbertaAnterior = (banco, fechamento) => new Set(S.faturas.filter(f => f.aberta && f.banco === banco && f.fechamento < fechamento).flatMap(f => f.itens.map(i => i.key)));
+
 // Parcelas previstas repetidas. Devolve quantas saíram (ao abrir o app, grava se tirou alguma).
 function limparParcelasDuplicadas(s) {
   const n0 = s.lanc.length;
@@ -1528,7 +1549,7 @@ function aplicarPluggy(d) {
 }
 // Ao abrir (depois de puxar a nuvem): arrumações que precisam ser gravadas
 function aoAbrir() {
-  const mudou = limparParcelasDuplicadas(S) + limpouParcelas + migrarCategorias() + (entenderVaiEVolta() ? 1 : 0);
+  const mudou = limparParcelasDuplicadas(S) + limpouParcelas + separarAbertasRepetidas(S) + migrarCategorias() + (entenderVaiEVolta() ? 1 : 0);
   limpouParcelas = 0;
   if (mudou) salvar();
   reprocessarFilaPluggy();
@@ -3032,13 +3053,15 @@ function marcarItens(itens, banco, fechamento) {
 // fechou: fecha e vence nas datas que o app calcula para o cartão.
 function faturaDePendente(pd) {
   const fechamento = pd.fechamento || fechamentoDaCompra(pd.banco, hoje()), vencimento = pd.vencimento || vencimentoDe(pd.banco, fechamento);
+  // fatura em aberto: o que já está numa fatura aberta anterior (que fechou no banco e ainda não chegou fechada) fica nela
+  const daAnterior = pd.aberta ? comprasDeAbertaAnterior(pd.banco, fechamento) : new Set();
   const itens = pd.itens.map(x => {
     const desc = x.desc.replace(/\s+/g, ' ').trim().toUpperCase(), parc = x.parc ? { n: x.parc.n, N: x.parc.N } : null, valor = r2(x.valor);
     const it = { sec: valor < 0 ? 'credito' : parc ? 'parcela' : 'despesa', data: x.data, desc, parc, valor };
     it.base = `${desc}|${valor}|${it.data}|${parc ? parc.N : ''}`;
     it.key = it.base + '|' + (parc ? parc.n : '');
     return it;
-  });
+  }).filter(it => !daAnterior.has(it.key));
   marcarItens(itens, pd.banco, fechamento);
   // cartão de outra pessoa que você paga (ex.: o da Kim): toda compra é sua, mesmo de loja que em outro cartão você divide.
   // Fica como estava o que já foi lançado, o que você marcou "não é meu" numa importação anterior e as assinaturas dos Fixos.
