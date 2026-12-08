@@ -3256,6 +3256,23 @@ function fechamentoDaCompra(c, data) {
   }
   return fechamentoEm(c, addMes(data.slice(0, 7), 2));
 }
+// Fatura fechada que chegou: o dia em que ela fechou vira a estimativa dos próximos meses ("compras a partir do dia"
+// passa a ser o dia seguinte). O banco muda o dia de um mês para outro (Santander: 8, 9 ou 10), então vale o mais recente.
+// Fica de fora a fatura em que você antecipou a virada, que não é o dia normal do cartão.
+function aprenderFechamento(c, fech) {
+  const dia = +fech.slice(8);
+  if (!dia || dia >= 28) return;
+  // data informada para um mês só: é antecipação quando vem bem antes do dia normal (Itaú: 21/11 em vez de ~02/12);
+  // perto do dia normal é só o dia certo daquele mês (Santander: 08/12) e conta como aprendizado
+  const antecipada = Object.entries(S.viradaAntecipada[c] || {}).some(([ym, f]) => Math.abs(new Date(f) - new Date(fech)) <= 3 * 864e5
+    && (new Date(dataDia(ym, melhorDia(c) || 1)) - new Date(f)) > 4 * 864e5);
+  if (antecipada) return;
+  // a regra de agora já dá esse dia (ex.: passou para o dia útil por causa do fim de semana): nada a aprender
+  const md = melhorDia(c), ym = fech.slice(0, 7);
+  if (md && addDia(S.cartaoDiaUtil[c] ? proxDiaUtil(dataDia(ym, md)) : dataDia(ym, md), -1) === fech) return;
+  S.melhorDia[c] = dia + 1;
+  _venc.clear(); _vencImportado = null;
+}
 // "Antecipei a virada": a partir de `dia` as compras vão para a fatura seguinte; a atual fecha na véspera
 function anteciparVirada(c, dia) {
   const normal = fechamentoDaCompra(c, dia);   // fechamento que seria o desta compra sem a antecipação
@@ -4022,6 +4039,10 @@ function confirmarImportacao(silencioso) {
     const abertas = new Set(S.faturas.filter(f => f.aberta && f.banco === imp.banco && Math.abs(new Date(f.vencimento) - new Date(imp.vencimento)) <= 7 * 864e5).map(f => f.id));
     S.lanc = S.lanc.filter(l => !(l.aberta && abertas.has(l.aberta) && !l.prevista));
     S.faturas = S.faturas.filter(f => !abertas.has(f.id));
+    // compra desta fatura que também estava numa fatura aberta seguinte (chegou antes da fechada): fica só aqui
+    const destas = new Set(imp.itens.map(i => i.key));
+    for (const f of S.faturas.filter(f => f.aberta && f.banco === imp.banco)) f.itens = f.itens.filter(i => !destas.has(i.key));
+    aprenderFechamento(imp.banco, imp.fechamento);
   }
   S.faturas = S.faturas.filter(f => f.id !== id).concat({
     id, banco: imp.banco, fechamento: imp.fechamento, vencimento: imp.vencimento, ...(imp.aberta ? { aberta: true, total: imp.totalFatura } : {}),
