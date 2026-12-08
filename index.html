@@ -3102,7 +3102,7 @@ function desfazerFatura(id) {
 }
 
 // ---------- Santander compartilhado com a mãe ----------
-// O cartão Santander é dividido entre você, a Sara (sua mãe), a Inez e o Hygino. Só as faturas dele vão para
+// O cartão Santander é dividido entre você, a Sara (sua mãe), a Inez, o Hygino e o Marcos. Só as faturas dele vão para
 // um repositório privado à parte (financas-santander), que a Sara abre pela página mae.html com um token que
 // só dá acesso a ele: ela não vê saldo, metas nem os outros cartões. Ela marca de quem é cada compra; quando
 // muda a sua parte, escreve o motivo, e a mudança entra aqui sozinha na próxima sincronização e aparece em
@@ -3110,7 +3110,7 @@ function desfazerFatura(id) {
 // Para o app só conta a sua parte (Meu / Metade / Dividir / Não é meu); quem fica com o resto mora em
 // S.santander.partes[compra] = { Sara: valor, Inez: valor, … }, pela compra e não pela fatura,
 // porque a fatura aberta muda de identificação quando fecha (ou quando o dia de fechamento é corrigido). Duas mudanças na mesma compra: vale a mais recente.
-const SANT_CARTAO = 'Santander', SANT_PESSOAS = ['Sara', 'Inez', 'Hygino'];
+const SANT_CARTAO = 'Santander', SANT_PESSOAS = ['Sara', 'Inez', 'Hygino', 'Marcos'];
 const santAlvo = () => sync && { repo: sync.repo.split('/')[0] + '/financas-santander', arq: 'santander.json' };
 let santStatus = '';
 function santEstado() {
@@ -3304,11 +3304,11 @@ function salvarMotivos(f) {
 }
 function telaSantanderMae() {
   if (!sync || !S.faturas.some(f => f.banco === SANT_CARTAO)) return '';
-  // novidade é o que mexeu na sua parte; ela só dividir entre Sara, Inez e Hygino fica na lista, sem alerta
+  // novidade é o que mexeu na sua parte; ela só dividir entre Sara, Inez, Hygino e Marcos fica na lista, sem alerta
   const st = santEstado(), novas = st.log.filter(m => m.quem === 'mae' && m.ts > st.visto && !mesmaMarca(m.de, m.para)).length;
   const link = location.origin + location.pathname.replace(/[^/]*$/, '') + 'mae.html';
   return `<div class="card${novas ? ' aviso' : ''}"><h2>${ico('repete')} Santander com a mãe${novas ? ` <span class="tag t-aviso">${novas} ${novas === 1 ? 'mudança nova' : 'mudanças novas'}</span>` : ''}</h2>
-    <p class="hint" style="margin:0 0 8px">A Sara vê e marca só as faturas do Santander (dela, da Inez, do Hygino e suas) em <a href="${esc(link)}" target="_blank" rel="noopener">${esc(link)}</a>. ${santStatus ? 'Arquivo dela: ' + esc(santStatus) + '.' : ''}</p>
+    <p class="hint" style="margin:0 0 8px">A Sara vê e marca só as faturas do Santander (dela, da Inez, do Hygino, do Marcos e suas) em <a href="${esc(link)}" target="_blank" rel="noopener">${esc(link)}</a>. ${santStatus ? 'Arquivo dela: ' + esc(santStatus) + '.' : ''}</p>
     ${st.log.length ? `<div class="tbl-wrap"><table><thead><tr><th>Quando</th><th>Quem</th><th>Compra</th><th>Mudança</th><th>Motivo</th></tr></thead><tbody>
       ${st.log.slice(0, 40).map(m => `<tr${m.quem === 'mae' && m.ts > st.visto && !mesmaMarca(m.de, m.para) ? ' style="font-weight:600"' : ''}><td>${ddmm(isoLocal(new Date(m.ts)))}</td><td>${m.quem === 'mae' ? 'Sara' : esc(nomeEu())}</td>
         <td>${esc(m.desc)}<div class="hint" style="margin:0">${fmt.format(m.valor)} · ${ddmm(m.data)} · fatura ${ddmm(m.vencimento)}</div></td>
