@@ -2987,8 +2987,11 @@ function marcarItens(itens, banco, fechamento) {
   const parManual = new Map();
   if (banco) {
     const pares = [];
+    // lançamento que já é exatamente outro item desta lista (ex.: o McDonald's de R$ 54,80) não serve de par para
+    // uma compra parecida (o Amigão de R$ 54,97 dois dias depois): senão ela herda a marcação, categoria e observação dele
+    const daLista = new Set(itens.map(it => it.key));
     itens.forEach(it => { if (S.lanc.some(l => l.key === it.key)) return;
-      for (const l of S.lanc) if (casaComFatura(l, it, banco) || casaComAberta(l, it, banco)) { const nota = notaPar(l, it); if (nota < 2) pares.push({ it, l, nota }); } });
+      for (const l of S.lanc) if (!daLista.has(l.key) && (casaComFatura(l, it, banco) || casaComAberta(l, it, banco))) { const nota = notaPar(l, it); if (nota < 2) pares.push({ it, l, nota }); } });
     pares.sort((a, b) => a.nota - b.nota);
     const tomados = new Set();
     for (const { it, l } of pares) if (!parManual.has(it) && !tomados.has(l.id)) { parManual.set(it, l); tomados.add(l.id); }
@@ -3526,6 +3529,8 @@ function notaPar(l, it) {
   const dataL = l.compra ? l.compra.data : l.key.split('|')[2], valorL = l.compra ? l.compra.valor / (l.compra.N === 1 && it.parc ? it.parc.N : 1) : +l.key.split('|')[1];
   const pal = t => semAcento(descBase(t)).replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter(w => w.length >= 4).map(w => w.slice(0, 5));
   const a = pal(l.desc), b = pal(it.desc), parecido = a.some(w => b.includes(w));
+  // nomes diferentes: só é a mesma compra com o mesmo valor (até 10 centavos, de arredondamento ao lançar à mão)
+  if (!parecido && Math.abs(valorL - it.valor) > 0.1) return 99;
   return Math.abs(valorL - it.valor) * 5 + Math.abs(new Date(dataL) - new Date(it.data)) / 864e5 * .5 - (parecido ? 10 : 0);
 }
 // Lançamento de uma fatura aberta (prints do app do banco) que reaparece no PDF da fatura fechada:
