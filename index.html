@@ -3105,7 +3105,8 @@ function desfazerFatura(id) {
 // muda a sua parte, escreve o motivo, e a mudança entra aqui sozinha na próxima sincronização e aparece em
 // Importar fatura. O que você muda numa fatura já importada pede motivo e vai para ela do mesmo jeito.
 // Para o app só conta a sua parte (Meu / Metade / Dividir / Não é meu); quem fica com o resto mora em
-// S.santander.partes[fatura§compra] = { Sara: valor, Inez: valor, … }. Duas mudanças na mesma compra: vale a mais recente.
+// S.santander.partes[compra] = { Sara: valor, Inez: valor, … }, pela compra e não pela fatura,
+// porque a fatura aberta muda de identificação quando fecha (ou quando o dia de fechamento é corrigido). Duas mudanças na mesma compra: vale a mais recente.
 const SANT_CARTAO = 'Santander', SANT_PESSOAS = ['Sara', 'Inez', 'Hygino'];
 const santAlvo = () => sync && { repo: sync.repo.split('/')[0] + '/financas-santander', arq: 'santander.json' };
 let santStatus = '';
@@ -3154,7 +3155,7 @@ function santFaturas() {
   return S.faturas.filter(f => f.banco === SANT_CARTAO).sort((a, b) => a.fechamento.localeCompare(b.fechamento)).map(f => ({
     id: f.id, fechamento: f.fechamento, vencimento: f.vencimento, ...(f.aberta ? { aberta: true } : {}),
     itens: itensMarcados(f).map(it => {
-      const partes = it.fixo || !it.escolha ? null : partesAjustadas(st.partes[f.id + '§' + it.key], r2(it.valor - parteEu(it)));
+      const partes = it.fixo || !it.escolha ? null : partesAjustadas(st.partes[it.key], r2(it.valor - parteEu(it)));
       return { key: it.key, sec: it.sec, data: it.data, desc: it.desc, valor: it.valor, ...(it.parc ? { parc: { n: it.parc.n, N: it.parc.N } } : {}),
         ...(it.fixo ? { fixo: it.fixo } : {}), ...marcaDe(it), ...(partes ? { partes } : {}) };
     }),
@@ -3165,10 +3166,12 @@ const novaMudanca = (quem, f, it, de, para, motivo) => ({ id: uid() + uid(), ts:
   key: it.key, desc: it.desc, data: it.data, valor: it.valor, de, para, motivo: motivo || '' });
 // aplica a mudança feita pela Sara como se você tivesse revisado a fatura e trocado a marcação dessa compra
 function aplicarMudancaMae(m) {
-  if (!S.faturas.some(f => f.id === m.fatura)) return 'a fatura não está mais no app';
+  const tem = f => f.itens.some(i => i.key === m.key);
+  const fat = S.faturas.find(f => f.id === m.fatura && tem(f)) || S.faturas.filter(f => f.banco === SANT_CARTAO && tem(f)).sort((a, b) => b.fechamento.localeCompare(a.fechamento))[0];
+  if (!fat) return 'a compra não está mais em nenhuma fatura do app';
   const antes = imp, mo = impModo, fu = impFuturas;
   try {
-    reabrirFatura(m.fatura);
+    reabrirFatura(fat.id);
     const it = imp.itens.find(i => i.key === m.key);
     if (!it) return 'a compra não está mais na fatura';
     if (it.fixo) return 'é uma conta fixa';
@@ -3178,7 +3181,7 @@ function aplicarMudancaMae(m) {
       impModo = 'compra'; impFuturas = true;
       confirmarImportacao(true);
     }
-    const st = santEstado(), k = m.fatura + '§' + m.key;
+    const st = santEstado(), k = m.key;
     if (m.para.partes && Object.keys(m.para.partes).length) st.partes[k] = m.para.partes; else delete st.partes[k];
     return null;
   } finally { imp = antes; impModo = mo; impFuturas = fu; }
@@ -3196,17 +3199,17 @@ async function sincronizarSantander() {
       const novas = (remoto.mudancas || []).filter(m => m.quem === 'mae' && !st.aplicadas.includes(m.id)).sort((a, b) => a.ts - b.ts);
       const entraram = [];
       for (const m of novas) {
-        const erro = (st.ultima[m.fatura + '§' + m.key] || 0) > m.ts ? 'você mudou essa compra depois' : aplicarMudancaMae(m);
+        const erro = (st.ultima[m.key] || 0) > m.ts ? 'você mudou essa compra depois' : aplicarMudancaMae(m);
         st.aplicadas.push(m.id);
-        if (!erro) { st.ultima[m.fatura + '§' + m.key] = m.ts; if (!mesmaMarca(m.de, m.para)) entraram.push(m); }
+        if (!erro) { st.ultima[m.key] = m.ts; if (!mesmaMarca(m.de, m.para)) entraram.push(m); }
         st.log.unshift({ ...m, ...(erro ? { naoEntrou: erro } : {}) });
       }
       // 2. sua parte mudou aqui fora da revisão da fatura (ex.: editando o lançamento): vai sem motivo
       const faturas = santFaturas();
-      const tocadas = new Set(novas.map(m => m.fatura + '§' + m.key).concat(st.pendentes.map(p => p.fatura + '§' + p.key)));
-      const la = new Map((remoto.faturas || []).flatMap(f => f.itens.map(it => [f.id + '§' + it.key, it])));
+      const tocadas = new Set(novas.map(m => m.key).concat(st.pendentes.map(p => p.key)));
+      const la = new Map((remoto.faturas || []).flatMap(f => f.itens.map(it => [it.key, it])));
       for (const f of faturas) for (const it of f.itens) {
-        const k = f.id + '§' + it.key, a = la.get(k);
+        const k = it.key, a = la.get(k);
         if (!a || it.fixo || a.fixo || tocadas.has(k) || mesmaMarca(a, it)) continue;
         const m = novaMudanca('eu', f, it, comPartes(a, a.partes), comPartes(it, it.partes), '');
         st.pendentes.push(m); st.ultima[k] = m.ts;
@@ -3249,7 +3252,7 @@ function santMudancasDaRevisao() {
     for (const it of imp.itens) {
       const a = antes.get(it.key);
       if (!a || !it.escolha || a.fixo || it.fixo || !a.escolha || mesmaMarca(a, it) || out.some(o => o.it.key === it.key)) continue;
-      const pa = partesAjustadas(st.partes[f.id + '§' + it.key], r2(a.valor - parteEu(a)));
+      const pa = partesAjustadas(st.partes[it.key], r2(a.valor - parteEu(a)));
       out.push({ f, it, a, pa, resto: r2(it.valor - parteEu(it)) });
     }
   }
@@ -3279,7 +3282,7 @@ function pedirMotivos(lista) {
 function salvarMotivos(f) {
   const st = santEstado();
   santRevisao.forEach((x, i) => {
-    const k = x.f.id + '§' + x.it.key, quem = f['p' + i];
+    const k = x.it.key, quem = f['p' + i];
     const partes = Math.abs(x.resto) < 0.005 || !quem ? null : quem === 'manter' ? partesAjustadas(x.pa, x.resto) : { [quem]: x.resto };
     if (partes) st.partes[k] = partes; else delete st.partes[k];
     const m = novaMudanca('eu', x.f, x.it, comPartes(x.a, x.pa), comPartes(x.it, partes), (f['m' + i] || '').trim());
