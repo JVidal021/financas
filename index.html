@@ -3261,6 +3261,13 @@ function santMudancasDaRevisao() {
   }
   return out;
 }
+// Na revisão da fatura do Santander: de quem é a parte que não é sua (o que a Sara marcou na página dela)
+function donoSantander(it) {
+  if (!imp || imp.banco !== SANT_CARTAO || it.fixo || !it.escolha || it.escolha === 'meu') return '';
+  const resto = r2(it.valor - parteEu(it)), p = partesAjustadas(santEstado().partes[it.key], resto);
+  const txt = p ? Object.entries(p).map(([n, v]) => Object.keys(p).length > 1 || it.escolha !== 'nao' ? `${n} ${fmt.format(v)}` : n).join(', ') : 'dono a definir';
+  return `<div class="hint" style="margin:2px 0 0">${it.escolha === 'nao' ? '' : 'resto: '}${esc(txt)}</div>`;
+}
 let santRevisao = [];
 function pedirMotivos(lista) {
   santRevisao = lista;
@@ -3366,7 +3373,7 @@ function telaFatura() {
       <td>${it.data.slice(8)}/${it.data.slice(5, 7)}</td>
       <td>${esc(it.desc)}${it.parc ? ` <span class="tag">${it.parc.n}/${it.parc.N}</span>` : ''}${it.manual ? ` <span class="tag" title="${esc(S.lanc.find(l => l.id === it.manual)?.desc || '')}">✓ ${S.lanc.find(l => l.id === it.manual)?.aberta ? 'da fatura aberta' : 'lançada à mão'}</span>` : ''}${it.prevista ? ' <span class="tag" title="Parcela que o app já previa de uma fatura anterior">✓ parcela prevista</span>' : ''}${it.fixo ? ` <span class="tag" title="Já conta pelo item fixo; marcado como Não é meu para não contar duas vezes">✓ já está em Fixos: ${esc(it.fixo)}</span>` : ''}<input class="obs-it" data-obs-it="${it.id}" value="${esc(it.obs || '')}" placeholder="observação (opcional)" autocomplete="off"></td>
       <td class="num">${fmt.format(it.valor)}</td>
-      <td><span class="seg">${btn(it, 'meu', 'Meu')}${btn(it, 'metade', 'Metade')}${btn(it, 'div', it.escolha === 'div' ? (it.meu != null ? `${fmt.format(it.meu)} seu` : `${it.k}/${it.n} seu`) : 'Dividir…')}${btn(it, 'nao', 'Não é meu')}</span></td>
+      <td><span class="seg">${btn(it, 'meu', 'Meu')}${btn(it, 'metade', 'Metade')}${btn(it, 'div', it.escolha === 'div' ? (it.meu != null ? `${fmt.format(it.meu)} seu` : `${it.k}/${it.n} seu`) : 'Dividir…')}${btn(it, 'nao', 'Não é meu')}</span>${donoSantander(it)}</td>
       <td><input list="cats" data-cat-it="${it.id}" value="${esc(it.cat)}" style="width:130px" ${it.escolha === 'nao' ? 'disabled' : ''}></td>
       <td class="num">${it.escolha && it.escolha !== 'nao' ? fmt.format(r2(it.valor * fracao(it))) : ''}</td></tr>`).join('');
   }
