@@ -30,8 +30,8 @@
   .lin { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; }
   .desc { font-weight: 600; overflow-wrap: anywhere; }
   .val { font-variant-numeric: tabular-nums; white-space: nowrap; }
-  .seg { display: flex; gap: 4px; margin-top: 6px; flex-wrap: wrap; }
-  .seg button { flex: 1 1 0; min-width: 70px; border: 1px solid var(--borda); background: var(--card); color: var(--txt); border-radius: 8px; padding: 7px 4px; font: inherit; font-size: 13px; cursor: pointer; }
+  .seg { display: flex; gap: 4px; margin-top: 6px; flex-wrap: nowrap; }
+  .seg button { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border: 1px solid var(--borda); background: var(--card); color: var(--txt); border-radius: 8px; padding: 8px 2px; font: inherit; font-size: 13px; cursor: pointer; }
   .seg button.on { background: var(--sel); border-color: var(--acc); font-weight: 700; }
   .fixo { color: var(--sub); font-size: 13px; margin-top: 4px; }
   .mud { border-top: 1px solid var(--borda); padding: 8px 0; font-size: 14px; }
@@ -206,7 +206,7 @@ function telaFaturas(fats) {
     <div class="card">${itens.map(it => `<div class="item">
       <div class="lin"><span class="desc">${esc(it.desc)}</span><span class="val${it.valor < 0 ? ' neg' : ''}">${fmt.format(it.valor)}</span></div>
       <div class="sub">${ddmm(it.data)}${it.parc ? ` · parcela ${it.parc.n}/${it.parc.N}` : ''}${it.sec === 'credito' ? ' · estorno' : ''}${!donoUnico(it) && !it.fixo ? ' · ' + (aDefinir(it) ? `<span class="neg">${esc(rotulo(it))}</span>` : esc(lista(partesDe(it)))) : ''}</div>
-      ${it.fixo ? `<div class="fixo">${esc(rotulo(it))}</div>` : `<div class="seg">${pessoas().map(n => btn(it, n)).join('')}<button class="${!donoUnico(it) && !aDefinir(it) ? 'on' : ''}" data-dividir data-key="${esc(it.key)}">Dividir…</button></div>`}
+      ${it.fixo ? `<div class="fixo">${esc(rotulo(it))}</div>` : `<div class="seg">${pessoas().map(n => btn(it, n)).join('')}<button class="${!donoUnico(it) && !aDefinir(it) ? 'on' : ''}" data-dividir data-key="${esc(it.key)}">Dividir</button></div>`}
     </div>`).join('')}</div>`;
 }
 
