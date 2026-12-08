@@ -1188,18 +1188,19 @@ function statusSync(s) {
   const el = document.getElementById('sync-st');
   if (el) el.textContent = s;
 }
-async function ghArquivo(metodo, corpo) {
+async function ghArquivo(metodo, corpo, alvo) {
   // com prazo: no iPhone um pedido pode ficar preso quando o app dorme, e travaria a fila
   const corte = new AbortController(), prazo = setTimeout(() => corte.abort(), 30000);
+  const repo = alvo ? alvo.repo : sync.repo, arq = alvo ? alvo.arq : 'dados.json';
   try {
-    const r = await fetch(`https://api.github.com/repos/${sync.repo}/contents/dados.json`, {
+    const r = await fetch(`https://api.github.com/repos/${repo}/contents/${arq}`, {
       method: metodo, cache: 'no-store', signal: corte.signal,
       headers: { Authorization: 'Bearer ' + sync.token, Accept: 'application/vnd.github+json' },
       body: corpo && JSON.stringify(corpo),
     });
     if (r.status === 404 && metodo === 'GET') return null;
     if (!r.ok) {
-      const e = new Error(r.status === 401 ? 'token inválido ou expirado' : r.status === 403 || r.status === 404 ? 'sem acesso ao repositório ' + sync.repo : 'erro ' + r.status);
+      const e = new Error(r.status === 401 ? 'token inválido ou expirado' : r.status === 403 || r.status === 404 ? 'sem acesso ao repositório ' + repo : 'erro ' + r.status);
       e.status = r.status;
       throw e;
     }
@@ -1294,7 +1295,8 @@ async function sincronizarAgora() {
   } catch (e) { statusSync('☁ ' + (e.name === 'AbortError' ? 'sem resposta da nuvem' : e.message)); }
   return false;
 }
-const puxar = () => naFila(sincronizarAgora);
+// depois de ficar em dia com a nuvem, troca as faturas do Santander com a página da mãe
+const puxar = () => naFila(sincronizarAgora).then(ok => { if (ok) naFila(sincronizarSantander).catch(e => console.error(e)); return ok; });
 function agendarEnvio() {
   if (!sync) return;
   clearTimeout(timerEnvio);
@@ -3096,6 +3098,221 @@ function desfazerFatura(id) {
   salvar();
 }
 
+// ---------- Santander compartilhado com a mãe ----------
+// O cartão Santander é dividido entre você, a Sara (sua mãe), a Inez e o Hygino. Só as faturas dele vão para
+// um repositório privado à parte (financas-santander), que a Sara abre pela página mae.html com um token que
+// só dá acesso a ele: ela não vê saldo, metas nem os outros cartões. Ela marca de quem é cada compra; quando
+// muda a sua parte, escreve o motivo, e a mudança entra aqui sozinha na próxima sincronização e aparece em
+// Importar fatura. O que você muda numa fatura já importada pede motivo e vai para ela do mesmo jeito.
+// Para o app só conta a sua parte (Meu / Metade / Dividir / Não é meu); quem fica com o resto mora em
+// S.santander.partes[fatura§compra] = { Sara: valor, Inez: valor, … }. Duas mudanças na mesma compra: vale a mais recente.
+const SANT_CARTAO = 'Santander', SANT_PESSOAS = ['Sara', 'Inez', 'Hygino'];
+const santAlvo = () => sync && { repo: sync.repo.split('/')[0] + '/financas-santander', arq: 'santander.json' };
+let santStatus = '';
+function santEstado() {
+  const st = S.santander || (S.santander = {});
+  for (const k of ['aplicadas', 'pendentes', 'log']) if (!Array.isArray(st[k])) st[k] = [];
+  for (const k of ['ultima', 'partes']) if (!st[k] || typeof st[k] !== 'object') st[k] = {};
+  if (!st.visto) st.visto = 0;
+  return st;
+}
+const nomeEu = () => ((S.pessoas || [])[0] || {}).nome || 'Eu';
+// marcação da sua parte: { escolha, k, n } ou { escolha: 'div', meu } (valor em reais), sempre na mesma ordem
+const marcaDe = it => !it.escolha ? { escolha: null } : it.escolha !== 'div' ? { escolha: it.escolha }
+  : it.meu != null ? { escolha: 'div', meu: it.meu } : { escolha: 'div', k: it.k, n: it.n };
+const mesmaMarca = (a, b) => JSON.stringify(marcaDe(a)) === JSON.stringify(marcaDe(b));
+const parteEu = (it, valor = it.valor) => !it.escolha || it.escolha === 'nao' ? 0 : it.escolha === 'meu' ? valor : it.escolha === 'metade' ? r2(valor / 2)
+  : it.meu != null ? it.meu : r2(valor * it.k / it.n);
+// partes dos outros ajustadas para somar o que não é seu (se a sua parte mudou, mantém a proporção entre eles)
+function partesAjustadas(partes, resto) {
+  if (Math.abs(resto) < 0.005) return null;
+  const ps = Object.entries(partes || {}).filter(([n, v]) => SANT_PESSOAS.includes(n) && +v);
+  const soma = ps.reduce((a, [, v]) => a + +v, 0);
+  if (!ps.length || Math.abs(soma) < 0.005 || Math.sign(soma) !== Math.sign(resto)) return null;
+  if (Math.abs(soma - resto) < 0.005) return Object.fromEntries(ps.map(([n, v]) => [n, +v]));
+  const out = {}; let falta = resto;
+  ps.forEach(([n, v], i) => { const x = i === ps.length - 1 ? r2(falta) : r2(v * resto / soma); out[n] = x; falta -= x; });
+  return out;
+}
+const nomesPartes = p => { const e = Object.entries(p || {}); return e.length === 1 ? e[0][0] : e.map(([n, v]) => `${n} ${fmt.format(v)}`).join(', '); };
+function rotuloMarca(m, fixo) {
+  if (fixo) return `${nomeEu()} (conta fixa: ${fixo})`;
+  if (!m || !m.escolha) return 'sem marcação';
+  const p = m.partes && Object.keys(m.partes).length ? m.partes : null;
+  if (m.escolha === 'meu') return nomeEu();
+  if (m.escolha === 'nao') return p ? nomesPartes(p) : 'Não é meu (a definir)';
+  const minha = m.escolha === 'metade' ? 'Metade' : m.meu != null ? `${fmt.format(m.meu)} seu` : `${m.k}/${m.n} seu`;
+  return minha + (p ? ' · resto: ' + nomesPartes(p) : '');
+}
+// marcação atual de cada compra da fatura, sem mexer numa importação que esteja aberta na tela
+function itensMarcados(f) {
+  const antes = imp;
+  try { reabrirFatura(f.id); return imp.itens; } finally { imp = antes; }
+}
+function santFaturas() {
+  const st = santEstado();
+  return S.faturas.filter(f => f.banco === SANT_CARTAO).sort((a, b) => a.fechamento.localeCompare(b.fechamento)).map(f => ({
+    id: f.id, fechamento: f.fechamento, vencimento: f.vencimento, ...(f.aberta ? { aberta: true } : {}),
+    itens: itensMarcados(f).map(it => {
+      const partes = it.fixo || !it.escolha ? null : partesAjustadas(st.partes[f.id + '§' + it.key], r2(it.valor - parteEu(it)));
+      return { key: it.key, sec: it.sec, data: it.data, desc: it.desc, valor: it.valor, ...(it.parc ? { parc: { n: it.parc.n, N: it.parc.N } } : {}),
+        ...(it.fixo ? { fixo: it.fixo } : {}), ...marcaDe(it), ...(partes ? { partes } : {}) };
+    }),
+  }));
+}
+const comPartes = (it, partes) => ({ ...marcaDe(it), ...(partes ? { partes } : {}) });
+const novaMudanca = (quem, f, it, de, para, motivo) => ({ id: uid() + uid(), ts: Date.now(), quem, fatura: f.id, vencimento: f.vencimento,
+  key: it.key, desc: it.desc, data: it.data, valor: it.valor, de, para, motivo: motivo || '' });
+// aplica a mudança feita pela Sara como se você tivesse revisado a fatura e trocado a marcação dessa compra
+function aplicarMudancaMae(m) {
+  if (!S.faturas.some(f => f.id === m.fatura)) return 'a fatura não está mais no app';
+  const antes = imp, mo = impModo, fu = impFuturas;
+  try {
+    reabrirFatura(m.fatura);
+    const it = imp.itens.find(i => i.key === m.key);
+    if (!it) return 'a compra não está mais na fatura';
+    if (it.fixo) return 'é uma conta fixa';
+    if (!mesmaMarca(it, m.para)) {
+      delete it.k; delete it.n; delete it.meu;
+      Object.assign(it, marcaDe(m.para));
+      impModo = 'compra'; impFuturas = true;
+      confirmarImportacao(true);
+    }
+    const st = santEstado(), k = m.fatura + '§' + m.key;
+    if (m.para.partes && Object.keys(m.para.partes).length) st.partes[k] = m.para.partes; else delete st.partes[k];
+    return null;
+  } finally { imp = antes; impModo = mo; impFuturas = fu; }
+}
+async function sincronizarSantander() {
+  const alvo = santAlvo();
+  if (!alvo || imp || !S.faturas.some(f => f.banco === SANT_CARTAO)) return;   // no meio de uma importação: fica para a próxima
+  const st = santEstado();
+  try {
+    for (let i = 0; i < 4; i++) {
+      const r = await ghArquivo('GET', null, alvo);
+      if (santAlvo()?.repo !== alvo.repo || imp) return;
+      const remoto = r ? JSON.parse(b64dec(r.content)) : { faturas: [], mudancas: [] };
+      // 1. mudanças da Sara que ainda não entraram aqui, da mais velha para a mais nova
+      const novas = (remoto.mudancas || []).filter(m => m.quem === 'mae' && !st.aplicadas.includes(m.id)).sort((a, b) => a.ts - b.ts);
+      const entraram = [];
+      for (const m of novas) {
+        const erro = (st.ultima[m.fatura + '§' + m.key] || 0) > m.ts ? 'você mudou essa compra depois' : aplicarMudancaMae(m);
+        st.aplicadas.push(m.id);
+        if (!erro) { st.ultima[m.fatura + '§' + m.key] = m.ts; if (!mesmaMarca(m.de, m.para)) entraram.push(m); }
+        st.log.unshift({ ...m, ...(erro ? { naoEntrou: erro } : {}) });
+      }
+      // 2. sua parte mudou aqui fora da revisão da fatura (ex.: editando o lançamento): vai sem motivo
+      const faturas = santFaturas();
+      const tocadas = new Set(novas.map(m => m.fatura + '§' + m.key).concat(st.pendentes.map(p => p.fatura + '§' + p.key)));
+      const la = new Map((remoto.faturas || []).flatMap(f => f.itens.map(it => [f.id + '§' + it.key, it])));
+      for (const f of faturas) for (const it of f.itens) {
+        const k = f.id + '§' + it.key, a = la.get(k);
+        if (!a || it.fixo || a.fixo || tocadas.has(k) || mesmaMarca(a, it)) continue;
+        const m = novaMudanca('eu', f, it, comPartes(a, a.partes), comPartes(it, it.partes), '');
+        st.pendentes.push(m); st.ultima[k] = m.ts;
+      }
+      // 3. grava a versão de agora para a página dela (só se mudou alguma coisa)
+      const nomes = { eu: nomeEu(), pessoas: SANT_PESSOAS };
+      const igual = r && !st.pendentes.length && JSON.stringify(remoto.faturas) === JSON.stringify(faturas) && JSON.stringify(remoto.nomes) === JSON.stringify(nomes);
+      const enviadas = st.pendentes.slice();
+      if (!igual) {
+        const ids = new Set((remoto.mudancas || []).map(m => m.id));
+        const mudancas = (remoto.mudancas || []).concat(enviadas.filter(m => !ids.has(m.id))).sort((a, b) => a.ts - b.ts).slice(-500);
+        const novo = { v: 1, atualizado: Date.now(), nomes, faturas, mudancas };
+        try {
+          await ghArquivo('PUT', { message: 'Atualiza faturas do Santander', content: b64enc(JSON.stringify(novo)), ...(r ? { sha: r.sha } : {}) }, alvo);
+        } catch (e) {
+          if (e.status !== 409 && e.status !== 422) throw e;
+          if (novas.length) salvar();
+          continue;   // a Sara gravou no meio: lê de novo
+        }
+        st.pendentes = st.pendentes.filter(p => !enviadas.includes(p));
+        st.log.unshift(...enviadas.slice().reverse());
+      }
+      st.log = st.log.slice(0, 300);
+      santStatus = 'em dia';
+      if (novas.length || enviadas.length && !igual) salvar();
+      if (entraram.length) toast(`Sua mãe mudou a sua parte em ${entraram.length === 1 ? '1 compra' : entraram.length + ' compras'} do Santander. Veja em Importar fatura.`, { acao: 'Ver', fn: () => { aba = 'fatura'; render(); } });
+      return;
+    }
+    santStatus = 'o arquivo dela está ocupado; tento de novo depois';
+  } catch (e) {
+    santStatus = e.status === 403 || e.status === 404 ? 'sem acesso ao repositório ' + alvo.repo + ' (veja abaixo como liberar)' : e.name === 'AbortError' ? 'sem resposta' : e.message;
+  }
+}
+// Revisão de fatura do Santander já importada: as compras em que a sua parte mudou pedem motivo e para quem vai o resto
+function santMudancasDaRevisao() {
+  if (!imp || imp.banco !== SANT_CARTAO || !sync) return [];
+  const st = santEstado(), out = [];
+  for (const f of S.faturas.filter(f => f.banco === SANT_CARTAO)) {
+    const antes = new Map(itensMarcados(f).map(it => [it.key, it]));
+    for (const it of imp.itens) {
+      const a = antes.get(it.key);
+      if (!a || !it.escolha || a.fixo || it.fixo || !a.escolha || mesmaMarca(a, it) || out.some(o => o.it.key === it.key)) continue;
+      const pa = partesAjustadas(st.partes[f.id + '§' + it.key], r2(a.valor - parteEu(a)));
+      out.push({ f, it, a, pa, resto: r2(it.valor - parteEu(it)) });
+    }
+  }
+  return out;
+}
+let santRevisao = [];
+function pedirMotivos(lista) {
+  santRevisao = lista;
+  const dlg = document.getElementById('dlg');
+  dlg.innerHTML = `<form id="f-sant-motivo" method="dialog">
+    <h2>${ico('cartao')} Por que mudou?</h2>
+    <p class="hint">Sua mãe vê estas mudanças na página dela, com o motivo.</p>
+    ${lista.map((x, i) => `<div style="margin-top:14px"><b>${esc(x.it.desc)}</b> · ${fmt.format(x.it.valor)} · ${ddmm(x.it.data)}
+      <div class="hint" style="margin:0">${esc(rotuloMarca(comPartes(x.a, x.pa)))} → <b>${esc(rotuloMarca(marcaDe(x.it)))}</b></div>
+      ${Math.abs(x.resto) >= 0.005 ? `<label>O resto (${fmt.format(x.resto)}) é de<select name="p${i}">
+        ${x.pa && Object.keys(x.pa).length > 1 ? `<option value="manter" selected>Manter a divisão: ${esc(Object.keys(x.pa).join(' e '))}</option>` : ''}
+        ${SANT_PESSOAS.map(n => `<option value="${n}" ${(x.pa ? Object.keys(x.pa).length === 1 && x.pa[n] != null : n === SANT_PESSOAS[0]) ? 'selected' : ''}>${n}</option>`).join('')}
+        <option value="">A definir (ela escolhe)</option></select></label>` : ''}
+      <label>Motivo<input name="m${i}" required maxlength="200" placeholder="Ex.: essa compra foi minha"></label></div>`).join('')}
+    <div class="row" style="justify-content:flex-end;margin-top:16px">
+      <button type="button" class="btn" id="edit-cancelar">Voltar</button>
+      <button class="btn primary">Salvar alterações</button>
+    </div>
+  </form>`;
+  dlg.showModal();
+}
+function salvarMotivos(f) {
+  const st = santEstado();
+  santRevisao.forEach((x, i) => {
+    const k = x.f.id + '§' + x.it.key, quem = f['p' + i];
+    const partes = Math.abs(x.resto) < 0.005 || !quem ? null : quem === 'manter' ? partesAjustadas(x.pa, x.resto) : { [quem]: x.resto };
+    if (partes) st.partes[k] = partes; else delete st.partes[k];
+    const m = novaMudanca('eu', x.f, x.it, comPartes(x.a, x.pa), comPartes(x.it, partes), (f['m' + i] || '').trim());
+    st.pendentes.push(m); st.ultima[k] = m.ts;
+  });
+  santRevisao = [];
+  document.getElementById('dlg').close();
+  confirmarImportacao();
+}
+function telaSantanderMae() {
+  if (!sync || !S.faturas.some(f => f.banco === SANT_CARTAO)) return '';
+  // novidade é o que mexeu na sua parte; ela só dividir entre Sara, Inez e Hygino fica na lista, sem alerta
+  const st = santEstado(), novas = st.log.filter(m => m.quem === 'mae' && m.ts > st.visto && !mesmaMarca(m.de, m.para)).length;
+  const link = location.origin + location.pathname.replace(/[^/]*$/, '') + 'mae.html';
+  return `<div class="card${novas ? ' aviso' : ''}"><h2>${ico('repete')} Santander com a mãe${novas ? ` <span class="tag t-aviso">${novas} ${novas === 1 ? 'mudança nova' : 'mudanças novas'}</span>` : ''}</h2>
+    <p class="hint" style="margin:0 0 8px">A Sara vê e marca só as faturas do Santander (dela, da Inez, do Hygino e suas) em <a href="${esc(link)}" target="_blank" rel="noopener">${esc(link)}</a>. ${santStatus ? 'Arquivo dela: ' + esc(santStatus) + '.' : ''}</p>
+    ${st.log.length ? `<div class="tbl-wrap"><table><thead><tr><th>Quando</th><th>Quem</th><th>Compra</th><th>Mudança</th><th>Motivo</th></tr></thead><tbody>
+      ${st.log.slice(0, 40).map(m => `<tr${m.quem === 'mae' && m.ts > st.visto && !mesmaMarca(m.de, m.para) ? ' style="font-weight:600"' : ''}><td>${ddmm(isoLocal(new Date(m.ts)))}</td><td>${m.quem === 'mae' ? 'Sara' : esc(nomeEu())}</td>
+        <td>${esc(m.desc)}<div class="hint" style="margin:0">${fmt.format(m.valor)} · ${ddmm(m.data)} · fatura ${ddmm(m.vencimento)}</div></td>
+        <td>${esc(rotuloMarca(m.de))} → <b>${esc(rotuloMarca(m.para))}</b>${m.naoEntrou ? `<div class="hint neg" style="margin:0">não entrou: ${esc(m.naoEntrou)}</div>` : ''}</td>
+        <td>${m.motivo ? esc(m.motivo) : '<span class="hint" style="margin:0">—</span>'}</td></tr>`).join('')}
+    </tbody></table></div>
+    ${novas ? '<button class="btn" id="sant-visto" style="margin-top:8px">Marcar como visto</button>' : ''}` : '<div class="empty">Nenhuma mudança ainda.</div>'}
+    <details style="margin-top:8px"><summary class="hint" style="cursor:pointer">Como dar acesso a ela</summary>
+      <ol class="hint">
+        <li>Crie no GitHub o repositório privado <b>${esc(santAlvo().repo)}</b> (vazio).</li>
+        <li>No token que este app usa, inclua esse repositório (Settings → Developer settings → Fine-grained tokens → editar → Repository access).</li>
+        <li>Crie um token novo só para ela: acesso só a <b>${esc(santAlvo().repo.split('/')[1])}</b>, permissão <b>Contents: Read and write</b>.</li>
+        <li>Mande para ela o link acima. Na primeira vez a página pede o token; ele fica salvo só no celular dela.</li>
+      </ol></details>
+  </div>`;
+}
+
 const SHARE = { meu: 1, metade: 0.5, nao: 0 };
 // "Dividir" guarda a fração (k/n) ou, quando você informa em reais, quanto é seu (meu)
 const fracao = it => it.escolha === 'div' ? (it.meu != null ? it.meu / it.valor : it.k / it.n) : SHARE[it.escolha] || 0;
@@ -3121,6 +3338,7 @@ function telaFatura() {
   </div>
   ${telaFaturasPendentes()}
   ${telaFaturasAbertas()}
+  ${telaSantanderMae()}
   ${telaHistoricoFaturas()}`;
 
   const pend = imp.itens.filter(i => !i.escolha).length;
@@ -5112,6 +5330,8 @@ document.addEventListener('submit', e => {
     return salvarOcorrencia(f, e.submitter.value);
   } else if (e.target.id === 'f-conf') {
     return salvarConferencia(e.target);
+  } else if (e.target.id === 'f-sant-motivo') {
+    return salvarMotivos(f);
   } else if (e.target.id === 'f-info-fatura') {
     return salvarInfoFatura(f, e.submitter.value);
   } else if (e.target.id === 'f-edit-fixo') {
@@ -5311,8 +5531,12 @@ document.addEventListener('click', e => {
   if (e.target.id === 'edit-cancelar') document.getElementById('dlg').close();
   if (e.target.id === 'imp-ok') {
     const pend = imp.itens.filter(i => !i.escolha).length;
-    if (!pend || confirm(`${pend} itens ainda não foram marcados e não serão importados. Continuar?`)) confirmarImportacao();
+    if (!pend || confirm(`${pend} itens ainda não foram marcados e não serão importados. Continuar?`)) {
+      const mud = santMudancasDaRevisao();
+      if (mud.length) pedirMotivos(mud); else confirmarImportacao();
+    }
   }
+  if (e.target.id === 'sant-visto') { santEstado().visto = Date.now(); salvar(); }
   if (e.target.id === 'sync-agora') puxar();
   if (e.target.id === 'pluggy-agora') buscarBancos();
   if (e.target.id === 'pluggy-sair' && confirm('Desconectar os bancos deste aparelho? Nada do que já foi lançado é apagado.')) { pluggy = null; pluggyStatus = ''; gravarPluggy(); render(); }

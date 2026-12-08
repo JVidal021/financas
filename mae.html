@@ -1,0 +1,353 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#d93a3a">
+<title>Fatura Santander</title>
+<link rel="icon" href="icone-192.png">
+<link rel="apple-touch-icon" href="icone-180.png">
+<style>
+  :root { --bg: #f6f5f2; --card: #fff; --txt: #1d1d1f; --sub: #6b6b70; --borda: #e3e1dc; --acc: #d93a3a; --bom: #1f8a4c; --ruim: #c0392b; --aviso: #fff6e0; --sel: #fde8e6; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #121214; --card: #1c1c1f; --txt: #f1f1f3; --sub: #9d9da5; --borda: #2e2e33; --acc: #ff6b5e; --bom: #4cc17d; --ruim: #ff7a6b; --aviso: #3a3122; --sel: #3a2220; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--txt); font: 16px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; padding: env(safe-area-inset-top) 0 calc(24px + env(safe-area-inset-bottom)); }
+  main { max-width: 720px; margin: 0 auto; padding: 16px; }
+  h1 { font-size: 22px; margin: 8px 0 4px; }
+  h2 { font-size: 17px; margin: 0 0 10px; }
+  .sub { color: var(--sub); font-size: 14px; }
+  .card { background: var(--card); border: 1px solid var(--borda); border-radius: 14px; padding: 14px; margin: 12px 0; }
+  .card.aviso { background: var(--aviso); }
+  .tabs { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 4px; }
+  .tabs button, .btn { border: 1px solid var(--borda); background: var(--card); color: var(--txt); border-radius: 999px; padding: 8px 14px; font: inherit; font-size: 14px; white-space: nowrap; cursor: pointer; }
+  .tabs button.on, .btn.pri { background: var(--acc); border-color: var(--acc); color: #fff; }
+  .tot { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; }
+  .tot div { background: var(--bg); border-radius: 10px; padding: 10px; }
+  .tot b { display: block; font-size: 20px; }
+  .item { border-top: 1px solid var(--borda); padding: 10px 0; }
+  .item:first-of-type { border-top: 0; }
+  .lin { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; }
+  .desc { font-weight: 600; overflow-wrap: anywhere; }
+  .val { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .seg { display: flex; gap: 4px; margin-top: 6px; flex-wrap: wrap; }
+  .seg button { flex: 1 1 0; min-width: 70px; border: 1px solid var(--borda); background: var(--card); color: var(--txt); border-radius: 8px; padding: 7px 4px; font: inherit; font-size: 13px; cursor: pointer; }
+  .seg button.on { background: var(--sel); border-color: var(--acc); font-weight: 700; }
+  .fixo { color: var(--sub); font-size: 13px; margin-top: 4px; }
+  .mud { border-top: 1px solid var(--borda); padding: 8px 0; font-size: 14px; }
+  .mud:first-of-type { border-top: 0; }
+  .neg { color: var(--ruim); }
+  label { display: block; margin: 10px 0 4px; font-size: 14px; color: var(--sub); }
+  input { width: 100%; font: inherit; padding: 10px; border: 1px solid var(--borda); border-radius: 10px; background: var(--card); color: var(--txt); }
+  dialog { border: 0; border-radius: 16px; padding: 18px; width: min(440px, calc(100vw - 32px)); background: var(--card); color: var(--txt); }
+  dialog::backdrop { background: rgba(0,0,0,.45); }
+  .acoes { display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px; }
+  #msg { position: fixed; left: 16px; right: 16px; bottom: calc(16px + env(safe-area-inset-bottom)); max-width: 520px; margin: 0 auto; background: var(--txt); color: var(--bg); padding: 12px 14px; border-radius: 12px; display: none; }
+  .vazio { color: var(--sub); text-align: center; padding: 20px 0; }
+</style>
+</head>
+<body>
+<main id="app"><p class="sub">Carregando…</p></main>
+<dialog id="dlg"></dialog>
+<div id="msg" role="status"></div>
+<script>
+'use strict';
+// Página da Sara (mãe do Jimmy): vê e marca só as faturas do Santander, dividido entre Sara, Inez, Hygino e Jimmy. Lê e grava um único arquivo (santander.json) num
+// repositório privado à parte; o token dela só dá acesso a esse repositório.
+const REPO_PADRAO = 'JVidal021/financas-santander', ARQ = 'santander.json';
+const LS = { token: 'mae.token', repo: 'mae.repo', visto: 'mae.visto', fat: 'mae.fatura' };
+const ler = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
+const gravar = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch (e) {} };
+// o link pode trazer o token: mae.html#t=github_pat_... (fica salvo só neste aparelho e sai do endereço)
+(() => {
+  const h = new URLSearchParams(location.hash.slice(1));
+  if (h.get('t')) gravar(LS.token, h.get('t').trim());
+  if (h.get('r')) gravar(LS.repo, h.get('r').trim());
+  if (location.hash) history.replaceState(null, '', location.pathname + location.search);
+})();
+const repo = () => ler(LS.repo) || REPO_PADRAO;
+const fmt = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const ddmm = d => d ? d.slice(8, 10) + '/' + d.slice(5, 7) : '';
+const r2 = v => Math.round(v * 100 + (v >= 0 ? 1e-7 : -1e-7)) / 100;
+const num = s => { s = String(s || '').trim().replace(/[R$\s]/g, ''); if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.'); return +s; };
+const b64enc = s => { let bin = ''; new TextEncoder().encode(s).forEach(c => bin += String.fromCharCode(c)); return btoa(bin); };
+const b64dec = s => new TextDecoder().decode(Uint8Array.from(atob(s.replace(/\s/g, '')), c => c.charCodeAt(0)));
+const uid = () => Math.random().toString(36).slice(2, 10) + Math.random().toString(36).slice(2, 10);
+
+let D = null, sha = null, fatSel = ler(LS.fat), aba = 'fatura', carregando = false, erro = '';
+const eu = () => (D && D.nomes && D.nomes.eu) || 'Jimmy';
+const outros = () => (D && D.nomes && D.nomes.pessoas) || ['Sara', 'Inez', 'Hygino'];
+const pessoas = () => outros().concat(eu());
+const voce = () => outros()[0];
+
+function msg(t) {
+  const el = document.getElementById('msg');
+  el.textContent = t; el.style.display = 'block';
+  clearTimeout(msg.t); msg.t = setTimeout(() => el.style.display = 'none', 4000);
+}
+async function gh(metodo, corpo) {
+  const corte = new AbortController(), prazo = setTimeout(() => corte.abort(), 30000);
+  try {
+    const r = await fetch(`https://api.github.com/repos/${repo()}/contents/${ARQ}`, {
+      method: metodo, cache: 'no-store', signal: corte.signal,
+      headers: { Authorization: 'Bearer ' + ler(LS.token), Accept: 'application/vnd.github+json' },
+      body: corpo && JSON.stringify(corpo),
+    });
+    if (!r.ok) {
+      const e = new Error(r.status === 401 ? 'O código de acesso não vale mais. Peça um novo.' : r.status === 404 || r.status === 403 ? 'Sem acesso às faturas. Confira o código de acesso.' : 'Erro ' + r.status);
+      e.status = r.status; throw e;
+    }
+    return await r.json();
+  } catch (e) {
+    if (e.name === 'AbortError') throw new Error('Sem resposta. Confira a internet e tente de novo.');
+    throw e;
+  } finally { clearTimeout(prazo); }
+}
+async function carregar() {
+  if (carregando) return;
+  carregando = true; erro = '';
+  try {
+    const r = await gh('GET');
+    sha = r.sha; D = JSON.parse(b64dec(r.content));
+  } catch (e) { erro = e.status === 404 && D === null && ler(LS.token) ? e.message + ' Se o código estiver certo, peça para o ' + eu() + ' abrir o app dele.' : e.message; }
+  carregando = false;
+  render();
+}
+
+// Quanto de cada compra é de cada um. A parte do Jimmy vem da marcação dele (escolha); a dos outros, de "partes".
+function parteJimmy(it) {
+  if (it.fixo || it.escolha === 'meu') return it.valor;
+  if (it.escolha === 'metade') return r2(it.valor / 2);
+  if (it.escolha === 'div') return it.meu != null ? it.meu : r2(it.valor * it.k / it.n);
+  return 0;
+}
+const resto = it => it.escolha || it.fixo ? r2(it.valor - parteJimmy(it)) : it.valor;
+const temPartes = it => it.partes && Object.keys(it.partes).length;
+const aDefinir = it => temPartes(it) ? 0 : resto(it);
+// todas as partes da compra: { Sara: 10, Jimmy: 5, … }
+function partesDe(it) {
+  const p = {}, j = it.escolha || it.fixo ? parteJimmy(it) : 0;
+  if (j) p[eu()] = j;
+  if (temPartes(it)) Object.assign(p, it.partes);
+  return p;
+}
+const lista = (p, total) => { const e = Object.entries(p).filter(([, v]) => v); return e.length === 1 && (total == null || Math.abs(e[0][1] - total) < 0.005) ? e[0][0] : e.map(([n, v]) => `${n} ${fmt.format(v)}`).join(', '); };
+function rotulo(m) {
+  if (!m) return '';
+  if (m.fixo) return 'Conta fixa do ' + eu();
+  if (!m.escolha) return 'sem marcação';
+  const p = {};
+  if (m.escolha !== 'nao') p[eu()] = parteJimmy(m);
+  if (temPartes(m)) Object.assign(p, m.partes);
+  const txt = lista(p, m.valor), indef = !temPartes(m) && m.escolha !== 'meu';
+  return indef ? (txt ? txt + ' · resto a definir' : 'a definir') : txt;
+}
+const quemFez = m => m.quem === 'mae' ? 'Você' : eu();
+const quando = ts => { const d = new Date(ts); return d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }) + ' às ' + d.toTimeString().slice(0, 5); };
+// dono único da compra (para acender o botão), ou null se está dividida ou a definir
+function donoUnico(it) {
+  const p = Object.entries(partesDe(it)).filter(([, v]) => v);
+  return p.length === 1 && !aDefinir(it) ? p[0][0] : null;
+}
+
+function telaToken() {
+  return `<h1>Fatura do Santander</h1>
+    <div class="card"><h2>Código de acesso</h2>
+      <p class="sub">Cole o código que o ${esc(eu())} te mandou. Ele fica salvo só neste aparelho.</p>
+      <form id="f-token"><input name="t" autocomplete="off" required placeholder="github_pat_…">
+      <div class="acoes"><button class="btn pri">Entrar</button></div></form>
+      ${erro ? `<p class="neg">${esc(erro)}</p>` : ''}
+    </div>`;
+}
+function render() {
+  const app = document.getElementById('app');
+  if (!ler(LS.token)) { app.innerHTML = telaToken(); return; }
+  if (!D) { app.innerHTML = erro ? telaToken() : '<p class="sub">Carregando…</p>'; return; }
+  const fats = D.faturas.slice().sort((a, b) => b.vencimento.localeCompare(a.vencimento));
+  if (!fats.some(f => f.id === fatSel)) {
+    const hoje = new Date().toISOString().slice(0, 10);
+    fatSel = (fats.slice().reverse().find(f => f.vencimento >= hoje) || fats[0] || {}).id;
+  }
+  const visto = +ler(LS.visto) || 0;
+  const doJimmy = (D.mudancas || []).filter(m => m.quem !== 'mae' && m.ts > visto).sort((a, b) => b.ts - a.ts);
+  app.innerHTML = `<h1>Fatura do Santander</h1>
+    <p class="sub">Marque de quem é cada compra. Se mudar a parte do ${esc(eu())}, escreva o motivo: ele vê a mudança no app dele.</p>
+    ${doJimmy.length ? `<div class="card aviso"><h2>${doJimmy.length === 1 ? 'O ' + esc(eu()) + ' mudou 1 compra' : 'O ' + esc(eu()) + ' mudou ' + doJimmy.length + ' compras'}</h2>
+      ${doJimmy.map(linhaMud).join('')}<div class="acoes"><button class="btn" id="visto">Ok, vi</button></div></div>` : ''}
+    <div class="tabs" role="tablist"><button class="${aba === 'fatura' ? 'on' : ''}" data-aba="fatura">Faturas</button><button class="${aba === 'hist' ? 'on' : ''}" data-aba="hist">Mudanças</button>
+      <button data-recarregar>${carregando ? 'Atualizando…' : 'Atualizar'}</button></div>
+    ${erro ? `<p class="neg">${esc(erro)}</p>` : ''}
+    ${aba === 'hist' ? telaHist() : telaFaturas(fats)}`;
+}
+function linhaMud(m) {
+  return `<div class="mud"><div class="lin"><span class="desc">${esc(m.desc)}</span><span class="val">${fmt.format(m.valor)}</span></div>
+    <div class="sub">${quemFez(m)} · ${quando(m.ts)} · compra de ${ddmm(m.data)}</div>
+    <div>${esc(rotulo({ valor: m.valor, ...m.de }))} → <b>${esc(rotulo({ valor: m.valor, ...m.para }))}</b></div>
+    <div class="sub">${m.motivo ? 'Motivo: ' + esc(m.motivo) : 'Sem motivo'}</div></div>`;
+}
+function telaHist() {
+  const ms = (D.mudancas || []).slice().sort((a, b) => b.ts - a.ts);
+  return `<div class="card">${ms.length ? ms.map(linhaMud).join('') : '<div class="vazio">Nenhuma mudança ainda.</div>'}</div>`;
+}
+function telaFaturas(fats) {
+  if (!fats.length) return '<div class="card vazio">Nenhuma fatura ainda.</div>';
+  const f = fats.find(x => x.id === fatSel);
+  const itens = f.itens.slice().sort((a, b) => b.data.localeCompare(a.data) || a.desc.localeCompare(b.desc));
+  const tot = Object.fromEntries(pessoas().map(n => [n, 0])); let indef = 0;
+  for (const it of itens) { for (const [n, v] of Object.entries(partesDe(it))) tot[n] = r2((tot[n] || 0) + v); indef = r2(indef + aDefinir(it)); }
+  const nIndef = itens.filter(i => aDefinir(i)).length;
+  const btn = (it, n) => `<button class="${donoUnico(it) === n ? 'on' : ''}" data-dono="${esc(n)}" data-key="${esc(it.key)}">${esc(n === voce() ? n + ' (eu)' : n)}</button>`;
+  return `<div class="tabs">${fats.map(x => `<button class="${x.id === f.id ? 'on' : ''}" data-fat="${esc(x.id)}">Vence ${ddmm(x.vencimento)}${x.aberta ? ' · aberta' : ''}</button>`).join('')}</div>
+    <div class="card"><div class="tot">${pessoas().map(n => `<div><span class="sub">${esc(n)}</span><b>${fmt.format(tot[n] || 0)}</b></div>`).join('')}</div>
+      ${indef ? `<p class="neg" style="margin:8px 0 4px">${fmt.format(indef)} a definir em ${nIndef} ${nIndef === 1 ? 'compra' : 'compras'}</p>
+        <div class="lin" style="justify-content:flex-start;gap:6px;flex-wrap:wrap"><span class="sub">Marcar todas as a definir como de</span>${outros().map(n => `<button class="btn" data-massa="${esc(n)}">${esc(n)}</button>`).join('')}</div>` : ''}
+      <p class="sub" style="margin:8px 0 0">Total ${fmt.format(r2(itens.reduce((a, i) => a + i.valor, 0)))} · ${itens.length} itens${f.aberta ? ' · fatura ainda aberta, pode entrar mais coisa' : ''}</p></div>
+    <div class="card">${itens.map(it => `<div class="item">
+      <div class="lin"><span class="desc">${esc(it.desc)}</span><span class="val${it.valor < 0 ? ' neg' : ''}">${fmt.format(it.valor)}</span></div>
+      <div class="sub">${ddmm(it.data)}${it.parc ? ` · parcela ${it.parc.n}/${it.parc.N}` : ''}${it.sec === 'credito' ? ' · estorno' : ''}${!donoUnico(it) && !it.fixo ? ' · ' + (aDefinir(it) ? `<span class="neg">${esc(rotulo(it))}</span>` : esc(lista(partesDe(it)))) : ''}</div>
+      ${it.fixo ? `<div class="fixo">${esc(rotulo(it))}</div>` : `<div class="seg">${pessoas().map(n => btn(it, n)).join('')}<button class="${!donoUnico(it) && !aDefinir(it) ? 'on' : ''}" data-dividir data-key="${esc(it.key)}">Dividir…</button></div>`}
+    </div>`).join('')}</div>`;
+}
+
+// Nova divisão da compra { pessoa: valor } → marcação do Jimmy (escolha) + partes dos outros
+function marcaDaDivisao(it, div) {
+  const j = r2(div[eu()] || 0), partes = {};
+  for (const n of outros()) if (Math.abs(div[n] || 0) >= 0.005) partes[n] = r2(div[n]);
+  const escolha = Math.abs(j) < 0.005 ? { escolha: 'nao' } : Math.abs(j - it.valor) < 0.005 ? { escolha: 'meu' } : Math.abs(j - it.valor / 2) < 0.006 ? { escolha: 'metade' } : { escolha: 'div', meu: j };
+  return { ...escolha, ...(Object.keys(partes).length ? { partes } : {}) };
+}
+const marcaAtual = it => ({ ...(it.escolha === 'div' ? (it.meu != null ? { escolha: 'div', meu: it.meu } : { escolha: 'div', k: it.k, n: it.n }) : { escolha: it.escolha || null }), ...(temPartes(it) ? { partes: it.partes } : {}) });
+const mudaJimmy = (it, para) => Math.abs(parteJimmy(it) - parteJimmy({ valor: it.valor, ...para })) >= 0.005 || (!it.escolha && para.escolha);
+const achar = key => { const f = D.faturas.find(x => x.id === fatSel); return f && f.itens.find(i => i.key === key); };
+
+function abrirMudanca(key, para) {
+  const it = achar(key);
+  if (!it || it.fixo) return;
+  if (JSON.stringify(marcaAtual(it)) === JSON.stringify(para)) return;
+  const precisa = mudaJimmy(it, para);
+  const dlg = document.getElementById('dlg');
+  dlg.innerHTML = `<form id="f-mud" method="dialog" data-key="${esc(key)}" data-para="${esc(JSON.stringify(para))}">
+    <h2>${esc(it.desc)}</h2>
+    <p class="sub">${fmt.format(it.valor)} · ${ddmm(it.data)}<br>${esc(rotulo(it))} → <b>${esc(rotulo({ valor: it.valor, ...para }))}</b></p>
+    <label>Motivo${precisa ? '' : ' (opcional)'}</label><input name="motivo" ${precisa ? 'required' : ''} maxlength="200" placeholder="${precisa ? 'Ex.: essa compra foi minha' : 'Ex.: foi a Inez que comprou'}">
+    <div class="acoes"><button type="button" class="btn" id="cancelar">Cancelar</button><button class="btn pri">Salvar</button></div>
+  </form>`;
+  dlg.showModal();
+  if (precisa) dlg.querySelector('[name=motivo]').focus();
+}
+function abrirDivisao(key) {
+  const it = achar(key);
+  if (!it || it.fixo) return;
+  const atual = partesDe(it);
+  const dlg = document.getElementById('dlg');
+  dlg.innerHTML = `<form id="f-div" method="dialog" data-key="${esc(key)}">
+    <h2>Dividir ${esc(it.desc)}</h2>
+    <p class="sub">${fmt.format(it.valor)} · ${ddmm(it.data)}. Marque quem divide: o valor se reparte igual, e você pode mudar cada um.</p>
+    ${pessoas().map(n => `<div class="lin" style="align-items:center;margin-top:8px"><label style="margin:0;display:flex;gap:8px;align-items:center;color:var(--txt)"><input type="checkbox" data-quem="${esc(n)}" ${atual[n] ? 'checked' : ''} style="width:auto"> ${esc(n)}</label>
+      <input name="v_${esc(n)}" inputmode="decimal" style="width:120px" value="${atual[n] ? String(atual[n]).replace('.', ',') : ''}" placeholder="0,00"></div>`).join('')}
+    <p class="sub" id="div-soma"></p>
+    <div class="acoes"><button type="button" class="btn" id="cancelar">Cancelar</button><button class="btn pri">Continuar</button></div>
+  </form>`;
+  dlg.showModal();
+  somaDivisao();
+}
+function somaDivisao() {
+  const form = document.getElementById('f-div'); if (!form) return;
+  const it = achar(form.dataset.key), soma = r2(pessoas().reduce((a, n) => a + (num(form.elements['v_' + n].value) || 0), 0));
+  const falta = r2(it.valor - soma);
+  document.getElementById('div-soma').innerHTML = Math.abs(falta) < 0.005 ? 'Soma certa.' : `<span class="neg">${falta > 0 ? 'Faltam' : 'Passou'} ${fmt.format(Math.abs(falta))}</span>`;
+}
+function repartirIgual(form) {
+  const it = achar(form.dataset.key), quem = [...form.querySelectorAll('[data-quem]')].filter(c => c.checked).map(c => c.dataset.quem);
+  let falta = it.valor;
+  pessoas().forEach(n => { form.elements['v_' + n].value = ''; });
+  quem.forEach((n, i) => { const v = i === quem.length - 1 ? r2(falta) : r2(it.valor / quem.length); falta = r2(falta - v); form.elements['v_' + n].value = String(v).replace('.', ','); });
+  somaDivisao();
+}
+function continuarDivisao(form) {
+  const it = achar(form.dataset.key), div = {};
+  for (const n of pessoas()) { const v = num(form.elements['v_' + n].value) || 0; if (v) div[n] = v; }
+  const soma = r2(Object.values(div).reduce((a, v) => a + v, 0));
+  if (Math.abs(soma - it.valor) >= 0.005) return msg(`As partes somam ${fmt.format(soma)}, mas a compra é ${fmt.format(it.valor)}.`);
+  document.getElementById('dlg').close();
+  abrirMudanca(it.key, marcaDaDivisao(it, div));
+}
+// As compras a definir (o que não é do Jimmy e ainda não tem dono) vão todas para uma pessoa. A parte do Jimmy não muda.
+async function emMassa(pessoa, botao) {
+  const f0 = D.faturas.find(x => x.id === fatSel), n0 = f0.itens.filter(aDefinir).length;
+  if (!confirm(`Marcar as ${n0} compras a definir desta fatura como de ${pessoa}?`)) return;
+  botao.disabled = true;
+  const fatId = fatSel;
+  try {
+    for (let i = 0; i < 4; i++) {
+      const r = await gh('GET'); const atual = JSON.parse(b64dec(r.content));
+      const f = atual.faturas.find(x => x.id === fatId); if (!f) throw new Error('A fatura mudou. Atualize a página.');
+      const ts = Date.now();
+      for (const it of f.itens.filter(aDefinir)) {
+        const de = marcaAtual(it);
+        if (!it.escolha) it.escolha = 'nao';
+        it.partes = { [pessoa]: resto(it) };
+        atual.mudancas = (atual.mudancas || []).concat({ id: uid(), ts, quem: 'mae', fatura: f.id, vencimento: f.vencimento, key: it.key, desc: it.desc, data: it.data, valor: it.valor, de, para: marcaAtual(it), motivo: '' });
+      }
+      try {
+        const resp = await gh('PUT', { message: 'Mudança da ' + voce(), content: b64enc(JSON.stringify(atual)), sha: r.sha });
+        sha = resp.content.sha; D = atual; msg('Salvo.'); render(); return;
+      } catch (e) { if (e.status !== 409 && e.status !== 422) throw e; }
+    }
+    throw new Error('Não deu para salvar agora. Tente de novo.');
+  } catch (e) { msg(e.message); botao.disabled = false; }
+}
+async function salvarMudanca(form) {
+  const key = form.dataset.key, para = JSON.parse(form.dataset.para), motivo = (new FormData(form).get('motivo') || '').trim();
+  const botao = form.querySelector('.pri'); botao.disabled = true; botao.textContent = 'Salvando…';
+  const fatId = fatSel;
+  try {
+    for (let i = 0; i < 4; i++) {
+      // lê de novo antes de gravar: o app do Jimmy pode ter atualizado o arquivo
+      const r = await gh('GET'); const atual = JSON.parse(b64dec(r.content));
+      const f = atual.faturas.find(x => x.id === fatId), it = f && f.itens.find(x => x.key === key);
+      if (!it) throw new Error('Essa compra mudou de fatura. Atualize a página.');
+      if (mudaJimmy(it, para) && !motivo) throw new Error('A parte do ' + eu() + ' mudou desde que você abriu. Atualize e escreva o motivo.');
+      const de = marcaAtual(it);
+      delete it.k; delete it.n; delete it.meu; delete it.partes; Object.assign(it, para);
+      atual.mudancas = (atual.mudancas || []).concat({ id: uid(), ts: Date.now(), quem: 'mae', fatura: f.id, vencimento: f.vencimento, key, desc: it.desc, data: it.data, valor: it.valor, de, para, motivo });
+      try {
+        const resp = await gh('PUT', { message: 'Mudança da ' + voce(), content: b64enc(JSON.stringify(atual)), sha: r.sha });
+        sha = resp.content.sha; D = atual;
+        document.getElementById('dlg').close();
+        msg(mudaJimmy({ valor: it.valor, ...de }, para) ? 'Salvo. O ' + eu() + ' vai ver a mudança quando abrir o app.' : 'Salvo.');
+        render();
+        return;
+      } catch (e) { if (e.status !== 409 && e.status !== 422) throw e; }
+    }
+    throw new Error('Não deu para salvar agora. Tente de novo.');
+  } catch (e) { msg(e.message); botao.disabled = false; botao.textContent = 'Salvar'; }
+}
+
+document.addEventListener('click', e => {
+  const c = e.target.closest('[data-quem]');
+  if (c) { repartirIgual(c.form); return; }
+  const t = e.target.closest('button'); if (!t) return;
+  if (t.dataset.aba) { aba = t.dataset.aba; render(); }
+  else if (t.dataset.fat) { fatSel = t.dataset.fat; gravar(LS.fat, fatSel); render(); window.scrollTo(0, 0); }
+  else if ('recarregar' in t.dataset) carregar().then(() => !erro && msg('Atualizado.'));
+  else if (t.dataset.dono) { const it = achar(t.dataset.key); if (it) abrirMudanca(it.key, marcaDaDivisao(it, { [t.dataset.dono]: it.valor })); }
+  else if ('dividir' in t.dataset) abrirDivisao(t.dataset.key);
+  else if (t.dataset.massa) emMassa(t.dataset.massa, t);
+  else if (t.id === 'visto') { gravar(LS.visto, String(Date.now())); render(); }
+  else if (t.id === 'cancelar') document.getElementById('dlg').close();
+});
+document.addEventListener('input', e => { if (e.target.form && e.target.form.id === 'f-div') somaDivisao(); });
+document.addEventListener('submit', e => {
+  e.preventDefault();
+  if (e.target.id === 'f-token') { gravar(LS.token, new FormData(e.target).get('t').trim()); carregar(); }
+  else if (e.target.id === 'f-div') continuarDivisao(e.target);
+  else if (e.target.id === 'f-mud') salvarMudanca(e.target);
+});
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && ler(LS.token) && !document.getElementById('dlg').open) carregar(); });
+render();
+if (ler(LS.token)) carregar();
+</script>
+</body>
+</html>
