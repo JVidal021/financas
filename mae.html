@@ -221,7 +221,15 @@ const marcaAtual = it => ({ ...(it.escolha === 'div' ? (it.meu != null ? { escol
 const mudaJimmy = (it, para) => Math.abs(parteJimmy(it) - parteJimmy({ valor: it.valor, ...para })) >= 0.005 || (!it.escolha && para.escolha);
 const achar = key => { const f = D.faturas.find(x => x.id === fatSel); return f && f.itens.find(i => i.key === key); };
 
-function abrirMudanca(key, para) {
+// Botão de uma pessoa numa compra que já tem a parte do Jimmy (ex.: Metade): dá só o resto para ela, e a parte dele
+// continua como está. Antes o botão passava a compra inteira para ela e tirava a parte dele sem querer (o motivo
+// virava "."). Passar a compra inteira continua possível, pelo outro botão do mesmo aviso, e pede motivo.
+function tocarDono(it, n) {
+  const inteira = marcaDaDivisao(it, { [n]: it.valor }), r = resto(it);
+  if (n === eu() || it.fixo || !it.escolha || it.escolha === 'nao' || Math.abs(r) < 0.005) return abrirMudanca(it.key, inteira);
+  abrirMudanca(it.key, { ...marcaAtual(it), partes: { [n]: r } }, inteira, n);
+}
+function abrirMudanca(key, para, inteira, quem) {
   const it = achar(key);
   if (!it || it.fixo) return;
   if (JSON.stringify(marcaAtual(it)) === JSON.stringify(para)) return;
@@ -230,10 +238,12 @@ function abrirMudanca(key, para) {
   dlg.innerHTML = `<form id="f-mud" method="dialog" data-key="${esc(key)}" data-para="${esc(JSON.stringify(para))}">
     <h2>${esc(it.desc)}</h2>
     <p class="sub">${fmt.format(it.valor)} · ${ddmm(it.data)}<br>${esc(rotulo(it))} → <b>${esc(rotulo({ valor: it.valor, ...para }))}</b></p>
+    ${inteira ? `<p class="sub">A parte do ${esc(eu())} continua a mesma; só o resto (${fmt.format(resto(it))}) fica com ${esc(quem)}.</p>
+    <button type="button" class="btn" data-inteira="${esc(JSON.stringify(inteira))}" style="margin-bottom:8px">Não: a compra inteira é de ${esc(quem)}</button>` : ''}
     <label>Motivo${precisa ? '' : ' (opcional)'}</label><input name="motivo" ${precisa ? 'required' : ''} maxlength="200" placeholder="${precisa ? 'Ex.: essa compra foi minha' : 'Ex.: foi a Inez que comprou'}">
     <div class="acoes"><button type="button" class="btn" id="cancelar">Cancelar</button><button class="btn pri">Salvar</button></div>
   </form>`;
-  dlg.showModal();
+  if (!dlg.open) dlg.showModal();
   if (precisa) dlg.querySelector('[name=motivo]').focus();
 }
 function abrirDivisao(key) {
@@ -332,7 +342,8 @@ document.addEventListener('click', e => {
   if (t.dataset.aba) { aba = t.dataset.aba; render(); }
   else if (t.dataset.fat) { fatSel = t.dataset.fat; gravar(LS.fat, fatSel); render(); window.scrollTo(0, 0); }
   else if ('recarregar' in t.dataset) carregar().then(() => !erro && msg('Atualizado.'));
-  else if (t.dataset.dono) { const it = achar(t.dataset.key); if (it) abrirMudanca(it.key, marcaDaDivisao(it, { [t.dataset.dono]: it.valor })); }
+  else if (t.dataset.dono) { const it = achar(t.dataset.key); if (it) tocarDono(it, t.dataset.dono); }
+  else if (t.dataset.inteira) abrirMudanca(t.closest('form').dataset.key, JSON.parse(t.dataset.inteira));
   else if ('dividir' in t.dataset) abrirDivisao(t.dataset.key);
   else if (t.dataset.massa) emMassa(t.dataset.massa, t);
   else if (t.id === 'visto') { gravar(LS.visto, String(Date.now())); render(); }
