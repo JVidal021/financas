@@ -163,6 +163,18 @@ header { padding: 16px 24px; display: flex; align-items: center; gap: 12px; }
 header h1 { font-size: 22px; font-weight: 750; letter-spacing: -.02em; margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.2; }
 header h1 .app-nome { display: none; }
 .saud { font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sant-h { cursor: pointer; user-select: none; display: flex; align-items: center; gap: 8px; }
+.sant-seta { display: inline-block; width: 1em; color: var(--muted); }
+.sant-tab td.num, .sant-tab th.num { text-align: right; white-space: nowrap; }
+.sant-p { cursor: pointer; }
+.sant-p:hover td, .sant-p.on td { background: rgba(127, 127, 127, .08); }
+.sant-p.on td { font-weight: 600; }
+.sant-it td { font-size: 13px; padding-top: 5px !important; padding-bottom: 5px !important; background: rgba(127, 127, 127, .04); }
+.sant-it td:first-child { padding-left: 26px !important; }
+.sant-it small { display: block; color: var(--muted); font-size: 12px; }
+.sant-tot td { font-weight: 700; }
+.sant-sec { margin-top: 10px; }
+.sant-sec > summary { cursor: pointer; font-size: 13px; color: var(--muted); padding: 4px 0; }
 .sync-velho { display: block; width: calc(100% - 32px); margin: 0 16px 8px; padding: 8px 12px; border: 1px solid rgba(230, 150, 0, .55); border-radius: 10px; background: rgba(255, 190, 40, .22); backdrop-filter: blur(8px); color: inherit; font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
 .sync-velho[hidden] { display: none; }
 #sync-st { cursor: pointer; font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 22vw; }
@@ -3339,7 +3351,7 @@ function salvarMotivos(f) {
 let santFatSel = null, santPessoaSel = null;
 function quadroSantander() {
   const fats = santFaturas().sort((a, b) => b.vencimento.localeCompare(a.vencimento));
-  if (!fats.length) return '';
+  if (!fats.length) return null;
   const hoje = isoLocal(new Date());
   if (!fats.some(f => f.id === santFatSel)) santFatSel = (fats.slice().reverse().find(f => f.vencimento >= hoje) || fats[0]).id;
   const f = fats.find(x => x.id === santFatSel), eu = nomeEu();
@@ -3355,45 +3367,49 @@ function quadroSantander() {
     if (it.partes) for (const [n, v] of Object.entries(it.partes)) soma(n, it, v);
     else soma(INDEF, it, resto);
   }
-  const indef = tot[INDEF] || 0, nIndef = (lista[INDEF] || []).length;
   if (santPessoaSel && !lista[santPessoaSel]) santPessoaSel = null;
-  const linha = (n, rot, cls) => `<tr data-sant-pessoa="${esc(n)}" style="cursor:pointer${n === eu ? ';font-weight:600' : ''}"${cls ? ` class="${cls}"` : ''}><td>${santPessoaSel === n ? '▾' : '▸'} ${esc(rot)}</td><td style="text-align:right">${fmt.format(tot[n])}</td><td style="text-align:right">${(lista[n] || []).length}</td></tr>`;
-  const detalhe = !santPessoaSel ? '' : `<div class="tbl-wrap" style="margin-top:8px"><table><thead><tr><th colspan="3">Compras de ${esc(santPessoaSel)}</th></tr></thead><tbody>
-      ${lista[santPessoaSel].slice().sort((a, b) => b.it.data.localeCompare(a.it.data) || a.it.desc.localeCompare(b.it.desc)).map(({ it, v }) => `<tr><td>${esc(it.desc)}<div class="hint" style="margin:0">${ddmm(it.data)}${it.parc ? ` · parcela ${it.parc.n}/${it.parc.N}` : ''}${it.fixo ? ' · conta fixa' : ''}${Math.abs(v - it.valor) >= 0.005 ? ` · compra de ${fmt.format(it.valor)}` + (it.partes || it.escolha !== 'nao' ? ': ' + esc(rotuloMarca(it)) : '') : ''}</div></td><td style="text-align:right">${fmt.format(v)}</td></tr>`).join('')}
-    </tbody></table></div>`;
+  // as compras da pessoa abrem logo abaixo do nome dela
+  const compras = n => lista[n].slice().sort((a, b) => b.it.data.localeCompare(a.it.data) || a.it.desc.localeCompare(b.it.desc)).map(({ it, v }) =>
+    `<tr class="sant-it"><td>${esc(it.desc)}<small>${ddmm(it.data)}${it.parc ? ` · ${it.parc.n}/${it.parc.N}` : ''}${it.fixo ? ' · conta fixa' : ''}${Math.abs(v - it.valor) >= 0.005 ? ` · de ${fmt.format(it.valor)}` + (it.partes || it.escolha !== 'nao' ? ': ' + esc(rotuloMarca(it)) : '') : ''}</small></td><td class="num">${fmt.format(v)}</td><td></td></tr>`).join('');
+  const linha = (n, rot, cls) => `<tr data-sant-pessoa="${esc(n)}" class="sant-p${santPessoaSel === n ? ' on' : ''}${cls ? ' ' + cls : ''}"><td><span class="sant-seta">${santPessoaSel === n ? '▾' : '▸'}</span> ${esc(rot)}</td><td class="num">${fmt.format(tot[n])}</td><td class="num">${lista[n].length}</td></tr>${santPessoaSel === n ? compras(n) : ''}`;
+  // só quem tem compra nesta fatura
+  const nomes = [eu, ...SANT_PESSOAS].filter(n => lista[n]);
   const total = r2(f.itens.reduce((a, i) => a + i.valor, 0));
-  return `<div style="margin:4px 0 12px"><div class="lin" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px">
-      <b>Divisão da fatura</b><select id="sant-fat">${fats.map(x => `<option value="${esc(x.id)}"${x.id === f.id ? ' selected' : ''}>Vence ${ddmm(x.vencimento)}${x.aberta ? ' (aberta)' : ''}</option>`).join('')}</select></div>
-    <div class="tbl-wrap"><table><thead><tr><th>Pessoa</th><th style="text-align:right">Valor</th><th style="text-align:right">Compras</th></tr></thead><tbody>
-      ${[eu, ...SANT_PESSOAS].map(n => linha(n, n)).join('')}
-      ${nIndef ? linha(INDEF, INDEF + (semMarca ? ` (${semMarca} sem marcação sua)` : ''), 'neg') : ''}
-      <tr><td><b>Total</b></td><td style="text-align:right"><b>${fmt.format(total)}</b></td><td style="text-align:right">${f.itens.length}</td></tr>
-    </tbody></table></div>
-    ${detalhe}
-    <p class="hint" style="margin:4px 0 0">Toque num nome para ver as compras. Compras divididas contam em mais de uma pessoa. A sua parte segue a sua marcação; a dos outros, o que a Sara marcou.${f.aberta ? ' Fatura ainda aberta: pode entrar mais coisa.' : ''}</p></div>`;
+  return { minha: tot[eu] || 0, indef: tot[INDEF] || 0, venc: f.vencimento, html: `<div class="sant-q"><div class="lin" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:6px">
+      <select id="sant-fat">${fats.map(x => `<option value="${esc(x.id)}"${x.id === f.id ? ' selected' : ''}>Fatura que vence ${ddmm(x.vencimento)}${x.aberta ? ' (aberta)' : ''}</option>`).join('')}</select>
+      <span class="hint" style="margin:0">Toque num nome para ver as compras</span></div>
+    <div class="tbl-wrap"><table class="sant-tab"><thead><tr><th>Pessoa</th><th class="num">Valor</th><th class="num">Compras</th></tr></thead><tbody>
+      ${nomes.map(n => linha(n, n)).join('')}
+      ${lista[INDEF] ? linha(INDEF, INDEF + (semMarca ? ` (${semMarca} sem marcação sua)` : ''), 'neg') : ''}
+      <tr class="sant-tot"><td>Total${f.aberta ? ' <span class="hint" style="margin:0">· ainda aberta</span>' : ''}</td><td class="num">${fmt.format(total)}</td><td class="num">${f.itens.length}</td></tr>
+    </tbody></table></div></div>` };
 }
+let santFechado = localStorage.getItem('sant.fechado') === '1';
 function telaSantanderMae() {
   if (!sync || !S.faturas.some(f => f.banco === SANT_CARTAO)) return '';
   // novidade é o que mexeu na sua parte; ela só dividir entre Sara, Inez, Hygino e Marcos fica na lista, sem alerta
-  const st = santEstado(), novas = st.log.filter(m => m.quem === 'mae' && m.ts > st.visto && !mesmaMarca(m.de, m.para)).length;
-  const link = location.origin + location.pathname.replace(/[^/]*$/, '') + 'mae.html';
-  return `<div class="card${novas ? ' aviso' : ''}"><h2>${ico('repete')} Santander com a mãe${novas ? ` <span class="tag t-aviso">${novas} ${novas === 1 ? 'mudança nova' : 'mudanças novas'}</span>` : ''}</h2>
-    ${quadroSantander()}
-    <p class="hint" style="margin:0 0 8px">A Sara vê e marca só as faturas do Santander (dela, da Inez, do Hygino, do Marcos e suas) em <a href="${esc(link)}" target="_blank" rel="noopener">${esc(link)}</a>. ${santStatus ? 'Arquivo dela: ' + esc(santStatus) + '.' : ''}</p>
+  const st = santEstado(), ehNova = m => m.quem === 'mae' && m.ts > st.visto && !mesmaMarca(m.de, m.para), novas = st.log.filter(ehNova).length;
+  const link = location.origin + location.pathname.replace(/[^/]*$/, '') + 'mae.html', q = quadroSantander();
+  const resumo = q ? `Sua parte em ${ddmm(q.venc)}: <b>${fmt.format(q.minha)}</b>${q.indef ? ` · <span class="neg">${fmt.format(q.indef)} a definir</span>` : ''}` : '';
+  return `<div class="card${novas ? ' aviso' : ''}"><h2 id="sant-retrair" class="sant-h" role="button" aria-expanded="${!santFechado}">${ico('repete')} Santander com a mãe${novas ? ` <span class="tag t-aviso">${novas} ${novas === 1 ? 'mudança nova' : 'mudanças novas'}</span>` : ''}<span class="sant-seta" style="margin-left:auto">${santFechado ? '▸' : '▾'}</span></h2>
+    ${santFechado ? (resumo ? `<p class="hint" style="margin:0">${resumo}</p>` : '') : `
+    ${q ? q.html : ''}
+    <details class="sant-sec"${novas ? ' open' : ''}><summary>Mudanças${st.log.length ? ` (${st.log.length})` : ''}${novas ? ` · <b>${novas} ${novas === 1 ? 'nova' : 'novas'}</b>` : ''}</summary>
     ${st.log.length ? `<div class="tbl-wrap"><table><thead><tr><th>Quando</th><th>Quem</th><th>Compra</th><th>Mudança</th><th>Motivo</th></tr></thead><tbody>
-      ${st.log.slice(0, 40).map(m => `<tr${m.quem === 'mae' && m.ts > st.visto && !mesmaMarca(m.de, m.para) ? ' style="font-weight:600"' : ''}><td>${ddmm(isoLocal(new Date(m.ts)))}</td><td>${m.quem === 'mae' ? 'Sara' : esc(nomeEu())}</td>
+      ${st.log.slice(0, 40).map(m => `<tr${ehNova(m) ? ' style="font-weight:600"' : ''}><td>${ddmm(isoLocal(new Date(m.ts)))}</td><td>${m.quem === 'mae' ? 'Sara' : esc(nomeEu())}</td>
         <td>${esc(m.desc)}<div class="hint" style="margin:0">${fmt.format(m.valor)} · ${ddmm(m.data)} · fatura ${ddmm(m.vencimento)}</div></td>
         <td>${esc(rotuloMarca(m.de))} → <b>${esc(rotuloMarca(m.para))}</b>${m.naoEntrou ? `<div class="hint neg" style="margin:0">não entrou: ${esc(m.naoEntrou)}</div>` : ''}</td>
         <td>${m.motivo ? esc(m.motivo) : '<span class="hint" style="margin:0">—</span>'}</td></tr>`).join('')}
     </tbody></table></div>
-    ${novas ? '<button class="btn" id="sant-visto" style="margin-top:8px">Marcar como visto</button>' : ''}` : '<div class="empty">Nenhuma mudança ainda.</div>'}
-    <details style="margin-top:8px"><summary class="hint" style="cursor:pointer">Como dar acesso a ela</summary>
+    ${novas ? '<button class="btn" id="sant-visto" style="margin-top:8px">Marcar como visto</button>' : ''}` : '<div class="empty">Nenhuma mudança ainda.</div>'}</details>
+    <details class="sant-sec"><summary>Página da Sara e acesso</summary>
+      <p class="hint" style="margin:6px 0">A Sara vê e marca só as faturas do Santander (dela, da Inez, do Hygino, do Marcos e suas) em <a href="${esc(link)}" target="_blank" rel="noopener">${esc(link)}</a>. ${santStatus ? 'Arquivo dela: ' + esc(santStatus) + '.' : ''}</p>
       <ol class="hint">
         <li>Crie no GitHub o repositório privado <b>${esc(santAlvo().repo)}</b> (vazio).</li>
         <li>No token que este app usa, inclua esse repositório (Settings → Developer settings → Fine-grained tokens → editar → Repository access).</li>
         <li>Crie um token novo só para ela: acesso só a <b>${esc(santAlvo().repo.split('/')[1])}</b>, permissão <b>Contents: Read and write</b>.</li>
         <li>Mande para ela o link acima. Na primeira vez a página pede o token; ele fica salvo só no celular dela.</li>
-      </ol></details>
+      </ol></details>`}
   </div>`;
 }
 
@@ -5622,6 +5638,7 @@ document.addEventListener('click', e => {
       if (mud.length) pedirMotivos(mud); else confirmarImportacao();
     }
   }
+  if (e.target.closest && e.target.closest('#sant-retrair')) { santFechado = !santFechado; localStorage.setItem('sant.fechado', santFechado ? '1' : '0'); render(); return; }
   const sp = e.target.closest && e.target.closest('[data-sant-pessoa]');
   if (sp) { santPessoaSel = santPessoaSel === sp.dataset.santPessoa ? null : sp.dataset.santPessoa; render(); return; }
   if (e.target.id === 'sant-visto') { santEstado().visto = Date.now(); salvar(); }
