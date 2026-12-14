@@ -163,6 +163,20 @@ header { padding: 16px 24px; display: flex; align-items: center; gap: 12px; }
 header h1 { font-size: 22px; font-weight: 750; letter-spacing: -.02em; margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.2; }
 header h1 .app-nome { display: none; }
 .saud { font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+h2.retratil { cursor: pointer; user-select: none; }
+:not(.card) > h2.retratil { flex: 1; }
+h2.retratil .card-seta { margin-left: auto; padding-left: 10px; color: var(--muted); font-size: 12px; transition: transform .15s; }
+h2.retratil:hover .card-seta { color: var(--txt, inherit); }
+.card.recolhido { padding-bottom: 14px; }
+.card.recolhido > :not(:first-child) { display: none !important; }
+.card.recolhido > :first-child, .card.recolhido > :first-child > h2 { margin-bottom: 0; }
+.grid2 > .card.recolhido, .g21 > .card.recolhido { align-self: start; }
+details.explica { margin: 8px 0 0; }
+details.explica > summary { cursor: pointer; font-size: 12px; color: var(--muted); list-style: none; display: inline-flex; align-items: center; gap: 4px; }
+details.explica > summary::before { content: 'ⓘ'; }
+details.explica > summary::-webkit-details-marker { display: none; }
+details.explica[open] > summary { margin-bottom: 4px; }
+.nota-i { cursor: help; opacity: .7; }
 .dono-sant { display: flex; align-items: center; gap: 6px; margin-top: 4px; font-size: 12px; color: var(--muted); }
 .dono-sant select { font-size: 12px; padding: 2px 6px; height: auto; width: auto; min-width: 0; }
 .dono-sant select.indef { color: var(--neg, #d33); }
@@ -2421,7 +2435,7 @@ function telaVisao() {
   const hero = cartaoSel === null ? `
   <div class="hero">
     <div class="hero-ico">${ico('carteira')}</div>
-    ${atual ? `<div class="lbl">Saldo na conta${S.saldoBanco && S.saldoTs ? ` · do banco, ${quandoBanco(S.saldoTs)}${(n => n ? ` (${n})` : '')(notaSaldoBanco(((S.bancos || {}).contas || []).filter(contaNoSaldo)))}` :dias === null ? '' : dias === 0 ? ' · hoje' : ` · informado ${dias === 1 ? 'ontem' : `há ${dias} dias`}`}${depoisFoto ? ` · ${depoisFoto < 0 ? '−' : '+'} ${fmt.format(Math.abs(depoisFoto))} lançado depois` : ''}${olhoBtn}</div>
+    ${atual ? `<div class="lbl">Saldo na conta${S.saldoBanco && S.saldoTs ? ` · do banco, ${quandoBanco(S.saldoTs)}${(n => n ? ` <span class="nota-i" title="${esc(n[0].toUpperCase() + n.slice(1))}">ⓘ</span>` : '')(notaSaldoBanco(((S.bancos || {}).contas || []).filter(contaNoSaldo)))}` :dias === null ? '' : dias === 0 ? ' · hoje' : ` · informado ${dias === 1 ? 'ontem' : `há ${dias} dias`}`}${depoisFoto ? ` · ${depoisFoto < 0 ? '−' : '+'} ${fmt.format(Math.abs(depoisFoto))} lançado depois` : ''}${olhoBtn}</div>
     <div class="big-linha"><div class="big">${fmt.format(S.saldoAtual)}</div>${dias === null || mostraSaldo ? '' : bancoAuto
       ? `<span class="saldo-acoes"><button class="btn mini" data-buscar-bancos title="Busca o saldo e as faturas no banco (o Meu Pluggy atualiza uma vez por dia)">${ico('repete')} Buscar<span class="so-largo"> no banco</span></button><button class="olho" data-editar-saldo title="Informar o saldo à mão" aria-label="Informar o saldo à mão">${ico('lapis')}</button></span>`
       : `<button class="btn mini" data-editar-saldo title="Informar o saldo de hoje: o app compara com o esperado">${ico('lapis')} Atualizar</button>`}</div>` : `<div class="lbl">${futuro ? 'Previsto para' : 'Resultado de'} ${nomeMes(mesSel)}${futuro ? ' · só o que já existe' : ''}${olhoBtn}</div>
@@ -4160,8 +4174,8 @@ function campoSaldo() {
   const conf = c && !c.resolvida && Math.abs(c.diff) >= 1 ? `
     <div class="card" style="box-shadow:none;background:var(--surface-2);margin:0 0 12px;padding:14px 16px;border-color:${c.diff < 0 ? 'var(--warn)' : 'var(--border)'}">
       <b>${c.diff < 0 ? '▲' : '●'} ${c.diff < 0 ? 'Saiu' : 'Entrou'} ${fmt.format(Math.abs(c.diff))} sem registro entre ${ddmm(c.de)} e ${ddmm(c.ate)}</b>
-      <div class="hint">Esperado: ${fmt.format(c.anterior)}${c.jaNoSaldo ? ` ${c.jaNoSaldo < 0 ? '−' : '+'} ${fmt.format(Math.abs(c.jaNoSaldo))} que você lançou no dia` : ''} + ${fmt.format(c.entradas)} de entradas − ${fmt.format(c.saidas)} de saídas previstas = ${fmt.format(c.esperado)}. Você informou ${fmt.format(c.informado)}.${c.ev.some(e => e.antes != null) || c.depois.length ? ' Já considera o que você mudou ou lançou depois de informar o saldo.' : ''}
-        ${c.diff < 0 ? 'Pode ser Pix, débito ou boleto que não está no app, ou algo previsto que veio diferente.' : 'Pode ser uma entrada que não estava cadastrada, ou algo previsto que ainda não saiu.'} Em "Explicar" você diz o que foi e o app corrige a previsão.</div>
+      <details class="explica"><summary>Ver a conta</summary><div class="hint">Esperado: ${fmt.format(c.anterior)}${c.jaNoSaldo ? ` ${c.jaNoSaldo < 0 ? '−' : '+'} ${fmt.format(Math.abs(c.jaNoSaldo))} que você lançou no dia` : ''} + ${fmt.format(c.entradas)} de entradas − ${fmt.format(c.saidas)} de saídas previstas = ${fmt.format(c.esperado)}. Você informou ${fmt.format(c.informado)}.${c.ev.some(e => e.antes != null) || c.depois.length ? ' Já considera o que você mudou ou lançou depois de informar o saldo.' : ''}
+        ${c.diff < 0 ? 'Pode ser Pix, débito ou boleto que não está no app, ou algo previsto que veio diferente.' : 'Pode ser uma entrada que não estava cadastrada, ou algo previsto que ainda não saiu.'} Em "Explicar" você diz o que foi e o app corrige a previsão.</div></details>
       <div class="row" style="margin-top:10px">
         <button class="btn primary" data-conf="explicar">Explicar a diferença</button>
         <button class="btn" data-conf="registrar">Tudo como não identificado</button>
@@ -4755,9 +4769,49 @@ function render() {
   animarProx = false;
   app.classList.remove('entrar', 'entrar-lado');
   app.innerHTML = { visao: telaVisao, lanc: telaLanc, fixos: telaFixos, orc: telaOrc, proj: telaProj, sim: telaSim, calc: telaCalc, dados: telaDados, fatura: telaFatura }[aba]();
+  arrumarCards(app);
   desenharGraficos();
   if (anim) { void app.offsetWidth; app.classList.add(anim === 'lado' ? 'entrar-lado' : 'entrar'); contarValores(app); }
 }
+// ---------- menos poluição ----------
+// Todo card com título pode ser recolhido tocando no título (o app lembra). Alguns já começam recolhidos.
+// Explicações longas viram "Como funciona", fechadas.
+const CARDS_RECOLHIDOS = ['visao:Bancos', 'visao:Vai e volta', 'visao:Ainda em (mês)', 'visao:Movimentações de (mês)', 'proj:Premissas'];
+function cardsFechados() { try { return JSON.parse(localStorage.getItem('financas.cards') || '{}'); } catch (e) { return {}; } }
+function chaveCard(h2) {
+  const c = h2.cloneNode(true);
+  c.querySelectorAll('.sub, .tag, button, a, .leg-pill, .card-seta, select, input').forEach(x => x.remove());
+  return aba + ':' + c.textContent.split('·')[0].replace(/\b(jan|fev|mar|abr|mai|jun|jul|ago|set|out|nov|dez)\/\d{2}\b/g, '(mês)').replace(/\s+/g, ' ').trim();
+}
+function arrumarCards(raiz) {
+  const fechados = cardsFechados();
+  for (const card of raiz.querySelectorAll('.card')) {
+    const cab = card.firstElementChild, h2 = cab && (cab.tagName === 'H2' ? cab : cab.querySelector(':scope > h2'));
+    if (!h2 || h2.classList.contains('sant-h') || card.children.length < 2) continue;
+    const k = chaveCard(h2);
+    if (!k || k === aba + ':') continue;
+    const fechado = k in fechados ? fechados[k] : CARDS_RECOLHIDOS.includes(k);
+    h2.classList.add('retratil'); h2.dataset.card = k; h2.setAttribute('aria-expanded', !fechado);
+    h2.insertAdjacentHTML('beforeend', `<span class="card-seta" aria-hidden="true">${fechado ? '▸' : '▾'}</span>`);
+    card.classList.toggle('recolhido', fechado);
+  }
+  for (const p of raiz.querySelectorAll('p.hint')) {
+    if (p.closest('details, .tile, .stat, dialog') || p.textContent.length < 220) continue;
+    const d = document.createElement('details');
+    d.className = 'explica';
+    d.innerHTML = '<summary>Como funciona</summary>';
+    p.replaceWith(d); d.appendChild(p);
+  }
+}
+document.addEventListener('click', e => {
+  const h2 = e.target.closest && e.target.closest('h2.retratil');
+  if (!h2 || e.target.closest('button, a, input, select, label, [data-t]')) return;
+  const f = cardsFechados(), card = h2.closest('.card'), fechar = !card.classList.contains('recolhido');
+  f[h2.dataset.card] = fechar;
+  try { localStorage.setItem('financas.cards', JSON.stringify(f)); } catch (err) {}
+  if (fechar) { card.classList.add('recolhido'); h2.setAttribute('aria-expanded', 'false'); h2.querySelector('.card-seta').textContent = '▸'; }
+  else render();   // reabre desenhando de novo (gráficos precisam do espaço)
+});
 // ---------- movimento ----------
 const reduzirMovimento = matchMedia('(prefers-reduced-motion: reduce)');
 // Valores em destaque sobem do zero até o número certo quando a tela entra
