@@ -163,6 +163,9 @@ header { padding: 16px 24px; display: flex; align-items: center; gap: 12px; }
 header h1 { font-size: 22px; font-weight: 750; letter-spacing: -.02em; margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.2; }
 header h1 .app-nome { display: none; }
 .saud { font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dono-sant { display: flex; align-items: center; gap: 6px; margin-top: 4px; font-size: 12px; color: var(--muted); }
+.dono-sant select { font-size: 12px; padding: 2px 6px; height: auto; width: auto; min-width: 0; }
+.dono-sant select.indef { color: var(--neg, #d33); }
 .sant-h { cursor: pointer; user-select: none; display: flex; align-items: center; gap: 8px; }
 .sant-seta { display: inline-block; width: 1em; color: var(--muted); }
 .sant-tab td.num, .sant-tab th.num { text-align: right; white-space: nowrap; }
@@ -3307,11 +3310,33 @@ function santMudancasDaRevisao() {
   return out;
 }
 // Na revisão da fatura do Santander: de quem é a parte que não é sua (o que a Sara marcou na página dela)
+// Você também escolhe aqui de quem é o resto; ao salvar, vai para a página dela como mudança sua.
 function donoSantander(it) {
-  if (!imp || imp.banco !== SANT_CARTAO || it.fixo || !it.escolha || it.escolha === 'meu') return '';
-  const resto = r2(it.valor - parteEu(it)), p = partesAjustadas(santEstado().partes[it.key], resto);
-  const txt = p ? Object.entries(p).map(([n, v]) => Object.keys(p).length > 1 || it.escolha !== 'nao' ? `${n} ${fmt.format(v)}` : n).join(', ') : 'dono a definir';
-  return `<div class="hint" style="margin:2px 0 0">${it.escolha === 'nao' ? '' : 'resto: '}${esc(txt)}</div>`;
+  if (!imp || imp.banco !== SANT_CARTAO || !sync || it.fixo || !it.escolha || it.escolha === 'meu') return '';
+  const resto = r2(it.valor - parteEu(it));
+  if (Math.abs(resto) < 0.005) return '';
+  const p = partesAjustadas(santEstado().partes[it.key], resto), varios = p && Object.keys(p).length > 1;
+  const sel = it.santDono !== undefined ? it.santDono : varios ? '__manter' : p ? Object.keys(p)[0] : '';
+  return `<label class="dono-sant">${it.escolha === 'nao' ? 'De' : `Resto (${fmt.format(resto)}) de`}
+    <select data-dono-it="${it.id}" class="${sel ? '' : 'indef'}">
+      ${varios ? `<option value="__manter"${sel === '__manter' ? ' selected' : ''}>${esc(nomesPartes(p))}</option>` : ''}
+      <option value=""${sel === '' ? ' selected' : ''}>a definir</option>
+      ${SANT_PESSOAS.map(n => `<option${sel === n ? ' selected' : ''}>${n}</option>`).join('')}
+    </select></label>`;
+}
+// donos escolhidos na revisão em compras onde a sua parte não mudou (essas não pedem motivo)
+function aplicarDonosRevisao(jaTratadas) {
+  if (!imp || imp.banco !== SANT_CARTAO || !sync) return;
+  const st = santEstado(), f = { id: imp.id || '', vencimento: imp.vencimento };
+  for (const it of imp.itens) {
+    if (it.santDono === undefined || it.santDono === '__manter' || jaTratadas.has(it.key) || !it.escolha || it.escolha === 'meu' || it.fixo) continue;
+    const resto = r2(it.valor - parteEu(it)), antes = partesAjustadas(st.partes[it.key], resto);
+    const depois = it.santDono && Math.abs(resto) >= 0.005 ? { [it.santDono]: resto } : null;
+    if (JSON.stringify(antes) === JSON.stringify(depois)) continue;
+    if (depois) st.partes[it.key] = depois; else delete st.partes[it.key];
+    const m = novaMudanca('eu', S.faturas.find(x => x.banco === SANT_CARTAO && x.itens.some(i => i.key === it.key)) || f, it, comPartes(it, antes), comPartes(it, depois), '');
+    st.pendentes.push(m); st.ultima[it.key] = m.ts;
+  }
 }
 let santRevisao = [];
 function pedirMotivos(lista) {
@@ -3323,9 +3348,9 @@ function pedirMotivos(lista) {
     ${lista.map((x, i) => `<div style="margin-top:14px"><b>${esc(x.it.desc)}</b> · ${fmt.format(x.it.valor)} · ${ddmm(x.it.data)}
       <div class="hint" style="margin:0">${esc(rotuloMarca(comPartes(x.a, x.pa)))} → <b>${esc(rotuloMarca(marcaDe(x.it)))}</b></div>
       ${Math.abs(x.resto) >= 0.005 ? `<label>O resto (${fmt.format(x.resto)}) é de<select name="p${i}">
-        ${x.pa && Object.keys(x.pa).length > 1 ? `<option value="manter" selected>Manter a divisão: ${esc(Object.keys(x.pa).join(' e '))}</option>` : ''}
-        ${SANT_PESSOAS.map(n => `<option value="${n}" ${(x.pa ? Object.keys(x.pa).length === 1 && x.pa[n] != null : n === SANT_PESSOAS[0]) ? 'selected' : ''}>${n}</option>`).join('')}
-        <option value="">A definir (ela escolhe)</option></select></label>` : ''}
+        ${x.pa && Object.keys(x.pa).length > 1 ? `<option value="manter"${x.it.santDono === undefined || x.it.santDono === '__manter' ? ' selected' : ''}>Manter a divisão: ${esc(Object.keys(x.pa).join(' e '))}</option>` : ''}
+        ${SANT_PESSOAS.map(n => `<option value="${n}" ${(x.it.santDono !== undefined && x.it.santDono !== '__manter' ? x.it.santDono === n : x.pa ? Object.keys(x.pa).length === 1 && x.pa[n] != null : n === SANT_PESSOAS[0]) ? 'selected' : ''}>${n}</option>`).join('')}
+        <option value=""${x.it.santDono === '' ? ' selected' : ''}>A definir (ela escolhe)</option></select></label>` : ''}
       <label>Motivo<input name="m${i}" required maxlength="200" placeholder="Ex.: essa compra foi minha"></label></div>`).join('')}
     <div class="row" style="justify-content:flex-end;margin-top:16px">
       <button type="button" class="btn" id="edit-cancelar">Voltar</button>
@@ -3343,6 +3368,7 @@ function salvarMotivos(f) {
     const m = novaMudanca('eu', x.f, x.it, comPartes(x.a, x.pa), comPartes(x.it, partes), (f['m' + i] || '').trim());
     st.pendentes.push(m); st.ultima[k] = m.ts;
   });
+  aplicarDonosRevisao(new Set(santRevisao.map(x => x.it.key)));
   santRevisao = [];
   document.getElementById('dlg').close();
   confirmarImportacao();
@@ -5635,7 +5661,7 @@ document.addEventListener('click', e => {
     const pend = imp.itens.filter(i => !i.escolha).length;
     if (!pend || confirm(`${pend} itens ainda não foram marcados e não serão importados. Continuar?`)) {
       const mud = santMudancasDaRevisao();
-      if (mud.length) pedirMotivos(mud); else confirmarImportacao();
+      if (mud.length) pedirMotivos(mud); else { aplicarDonosRevisao(new Set()); confirmarImportacao(); }
     }
   }
   if (e.target.closest && e.target.closest('#sant-retrair')) { santFechado = !santFechado; localStorage.setItem('sant.fechado', santFechado ? '1' : '0'); render(); return; }
@@ -5670,6 +5696,7 @@ document.addEventListener('click', e => {
 });
 
 document.addEventListener('change', e => {
+  if (e.target.dataset && e.target.dataset.donoIt != null && imp) { const it = imp.itens[+e.target.dataset.donoIt]; if (it) { it.santDono = e.target.value; render(); } return; }
   if (e.target.id === 'sant-fat') { santFatSel = e.target.value; santPessoaSel = null; render(); return; }
   if (e.target.dataset && e.target.dataset.ofAuto) { S.ofAuto = { ...(S.ofAuto || {}), [e.target.dataset.ofAuto]: e.target.checked }; salvar(); if (e.target.checked) buscarBancos(); return; }
   if (e.target.dataset && e.target.dataset.ofCartao) {
