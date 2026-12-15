@@ -3338,34 +3338,47 @@ function donoSantander(it) {
       ${SANT_PESSOAS.map(n => `<option${sel === n ? ' selected' : ''}>${n}</option>`).join('')}
     </select></label>`;
 }
-// donos escolhidos na revisão em compras onde a sua parte não mudou (essas não pedem motivo)
-function aplicarDonosRevisao(jaTratadas) {
-  if (!imp || imp.banco !== SANT_CARTAO || !sync) return;
-  const st = santEstado(), f = { id: imp.id || '', vencimento: imp.vencimento };
+// donos escolhidos na revisão em compras onde a sua parte não mudou
+function donosDaRevisao(jaTratadas) {
+  if (!imp || imp.banco !== SANT_CARTAO || !sync) return [];
+  const st = santEstado(), f0 = { id: imp.id || '', vencimento: imp.vencimento }, out = [];
   for (const it of imp.itens) {
     if (it.santDono === undefined || it.santDono === '__manter' || jaTratadas.has(it.key) || !it.escolha || it.escolha === 'meu' || it.fixo) continue;
     const resto = r2(it.valor - parteEu(it)), antes = partesAjustadas(st.partes[it.key], resto);
     const depois = it.santDono && Math.abs(resto) >= 0.005 ? { [it.santDono]: resto } : null;
-    if (JSON.stringify(antes) === JSON.stringify(depois)) continue;
-    if (depois) st.partes[it.key] = depois; else delete st.partes[it.key];
-    const m = novaMudanca('eu', S.faturas.find(x => x.banco === SANT_CARTAO && x.itens.some(i => i.key === it.key)) || f, it, comPartes(it, antes), comPartes(it, depois), '');
-    st.pendentes.push(m); st.ultima[it.key] = m.ts;
+    if (JSON.stringify(antes) === JSON.stringify(depois) || out.some(o => o.it.key === it.key)) continue;
+    out.push({ it, antes, depois, f: S.faturas.find(x => x.banco === SANT_CARTAO && x.itens.some(i => i.key === it.key)) || f0 });
   }
+  return out;
 }
-let santRevisao = [];
-function pedirMotivos(lista) {
-  santRevisao = lista;
+function aplicarDonos(lista, motivo = () => '') {
+  const st = santEstado();
+  lista.forEach((x, i) => {
+    if (x.depois) st.partes[x.it.key] = x.depois; else delete st.partes[x.it.key];
+    const m = novaMudanca('eu', x.f, x.it, comPartes(x.it, x.antes), comPartes(x.it, x.depois), motivo(i));
+    st.pendentes.push(m); st.ultima[x.it.key] = m.ts;
+  });
+}
+function aplicarDonosRevisao(jaTratadas) { aplicarDonos(donosDaRevisao(jaTratadas)); }
+// ao salvar a revisão: toda compra do Santander que muda de dono passa por aqui, com motivo opcional
+let santRevisao = [], santDonosRev = [];
+function pedirMotivos(lista, donos = []) {
+  santRevisao = lista; santDonosRev = donos;
   const dlg = document.getElementById('dlg');
+  const cab = (it, de, para) => `<b>${esc(it.desc)}</b> · ${fmt.format(it.valor)} · ${ddmm(it.data)}
+      <div class="hint" style="margin:0">${esc(rotuloMarca(de))} → <b>${esc(rotuloMarca(para))}</b></div>`;
+  const motivo = n => `<label>Motivo <span class="sub">(opcional)</span><input name="${n}" maxlength="200" placeholder="Ex.: foi ela que comprou"></label>`;
   dlg.innerHTML = `<form id="f-sant-motivo" method="dialog">
-    <h2>${ico('cartao')} Por que mudou?</h2>
-    <p class="hint">Sua mãe vê estas mudanças na página dela, com o motivo.</p>
-    ${lista.map((x, i) => `<div style="margin-top:14px"><b>${esc(x.it.desc)}</b> · ${fmt.format(x.it.valor)} · ${ddmm(x.it.data)}
-      <div class="hint" style="margin:0">${esc(rotuloMarca(comPartes(x.a, x.pa)))} → <b>${esc(rotuloMarca(marcaDe(x.it)))}</b></div>
+    <h2>${ico('cartao')} Quer explicar?</h2>
+    <p class="hint">Sua mãe vê estas mudanças na página dela. O motivo é opcional: se deixar em branco, aparece "Sem motivo".</p>
+    ${lista.map((x, i) => `<div style="margin-top:14px">${cab(x.it, comPartes(x.a, x.pa), marcaDe(x.it))}
       ${Math.abs(x.resto) >= 0.005 ? `<label>O resto (${fmt.format(x.resto)}) é de<select name="p${i}">
         ${x.pa && Object.keys(x.pa).length > 1 ? `<option value="manter"${x.it.santDono === undefined || x.it.santDono === '__manter' ? ' selected' : ''}>Manter a divisão: ${esc(Object.keys(x.pa).join(' e '))}</option>` : ''}
         ${SANT_PESSOAS.map(n => `<option value="${n}" ${(x.it.santDono !== undefined && x.it.santDono !== '__manter' ? x.it.santDono === n : x.pa ? Object.keys(x.pa).length === 1 && x.pa[n] != null : n === SANT_PESSOAS[0]) ? 'selected' : ''}>${n}</option>`).join('')}
         <option value=""${x.it.santDono === '' ? ' selected' : ''}>A definir (ela escolhe)</option></select></label>` : ''}
-      <label>Motivo<input name="m${i}" required maxlength="200" placeholder="Ex.: essa compra foi minha"></label></div>`).join('')}
+      ${motivo('m' + i)}</div>`).join('')}
+    ${donos.map((x, i) => `<div style="margin-top:14px">${cab(x.it, comPartes(x.it, x.antes), comPartes(x.it, x.depois))}
+      ${motivo('d' + i)}</div>`).join('')}
     <div class="row" style="justify-content:flex-end;margin-top:16px">
       <button type="button" class="btn" id="edit-cancelar">Voltar</button>
       <button class="btn primary">Salvar alterações</button>
@@ -3382,8 +3395,8 @@ function salvarMotivos(f) {
     const m = novaMudanca('eu', x.f, x.it, comPartes(x.a, x.pa), comPartes(x.it, partes), (f['m' + i] || '').trim());
     st.pendentes.push(m); st.ultima[k] = m.ts;
   });
-  aplicarDonosRevisao(new Set(santRevisao.map(x => x.it.key)));
-  santRevisao = [];
+  aplicarDonos(santDonosRev, i => (f['d' + i] || '').trim());
+  santRevisao = []; santDonosRev = [];
   document.getElementById('dlg').close();
   confirmarImportacao();
 }
@@ -5715,7 +5728,8 @@ document.addEventListener('click', e => {
     const pend = imp.itens.filter(i => !i.escolha).length;
     if (!pend || confirm(`${pend} itens ainda não foram marcados e não serão importados. Continuar?`)) {
       const mud = santMudancasDaRevisao();
-      if (mud.length) pedirMotivos(mud); else { aplicarDonosRevisao(new Set()); confirmarImportacao(); }
+      const donos = donosDaRevisao(new Set(mud.map(x => x.it.key)));
+      if (mud.length || donos.length) pedirMotivos(mud, donos); else confirmarImportacao();
     }
   }
   if (e.target.closest && e.target.closest('#sant-retrair')) { santFechado = !santFechado; localStorage.setItem('sant.fechado', santFechado ? '1' : '0'); render(); return; }
